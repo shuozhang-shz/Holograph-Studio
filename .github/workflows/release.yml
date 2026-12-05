@@ -19,6 +19,7 @@ on:
         options:
           - all
           - macos-only
+          - macos-x64-only
           - windows-only
       include_preset_data:
         description: 'Embed 201.6 MiB CC BY-NC-SA 4.0 preset data pack (full offline installer)'
@@ -32,7 +33,7 @@ permissions:
 jobs:
   build-windows:
     name: Build Windows (x64 NSIS)
-    if: github.event_name != 'workflow_dispatch' || inputs.platforms != 'macos-only'
+    if: github.event_name != 'workflow_dispatch' || inputs.platforms == 'all' || inputs.platforms == 'windows-only'
     runs-on: windows-latest
     steps:
       - name: Checkout repository
@@ -128,10 +129,16 @@ jobs:
             arch: x86_64
     runs-on: ${{ matrix.os }}
     steps:
+      - name: Skip aarch64 when macos-x64-only selected
+        if: github.event_name == 'workflow_dispatch' && inputs.platforms == 'macos-x64-only' && matrix.label != 'x64'
+        run: echo "Skipping ${{ matrix.label }} (platforms=macos-x64-only)"
+
       - name: Checkout repository
+        if: github.event_name != 'workflow_dispatch' || inputs.platforms != 'macos-x64-only' || matrix.label == 'x64'
         uses: actions/checkout@v4
 
       - name: Setup Node.js
+        if: github.event_name != 'workflow_dispatch' || inputs.platforms != 'macos-x64-only' || matrix.label == 'x64'
         uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -139,41 +146,48 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
 
       - name: Setup Rust toolchain
+        if: github.event_name != 'workflow_dispatch' || inputs.platforms != 'macos-x64-only' || matrix.label == 'x64'
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.rust_target }}
 
       - name: Cache Rust / Cargo build
+        if: github.event_name != 'workflow_dispatch' || inputs.platforms != 'macos-x64-only' || matrix.label == 'x64'
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri -> target
 
       - name: Cache staged TinyTeX runtime
+        if: github.event_name != 'workflow_dispatch' || inputs.platforms != 'macos-x64-only' || matrix.label == 'x64'
         uses: actions/cache@v4
         with:
           path: runtime/tinytex
           key: tinytex-v2026.12.04-macOS-${{ hashFiles('scripts/tinytex-packages.txt', 'scripts/fetch-tinytex.sh') }}
 
       - name: Cache staged portable Python runtime
+        if: github.event_name != 'workflow_dispatch' || inputs.platforms != 'macos-x64-only' || matrix.label == 'x64'
         uses: actions/cache@v4
         with:
           path: runtime/python-${{ matrix.arch }}
           key: python-3.12.16-20261201-macos-${{ matrix.label }}-${{ hashFiles('scripts/requirements-core.txt', 'scripts/fetch-python-runtime.sh') }}
 
       - name: Install & build frontend
+        if: github.event_name != 'workflow_dispatch' || inputs.platforms != 'macos-x64-only' || matrix.label == 'x64'
         working-directory: frontend
         run: |
           npm ci
           npm run build
 
       - name: Stage macOS zero-install runtimes & resources
+        if: github.event_name != 'workflow_dispatch' || inputs.platforms != 'macos-x64-only' || matrix.label == 'x64'
         env:
           INCLUDE_PRESET_DATA: ${{ inputs.include_preset_data == true && '1' || '0' }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
         run: |
           bash scripts/stage-resources.sh "${{ matrix.arch }}"
 
-      - name: Build Tauri 2 macOS DMG installer
+      - name: Build Tauri 2 macOS .app and headless .dmg installer
+        if: github.event_name != 'workflow_dispatch' || inputs.platforms != 'macos-x64-only' || matrix.label == 'x64'
         env:
           RAW_APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           RAW_APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
@@ -189,9 +203,25 @@ jobs:
           [[ -n "$RAW_APPLE_ID" ]] && export APPLE_ID="$RAW_APPLE_ID"
           [[ -n "$RAW_APPLE_PASSWORD" ]] && export APPLE_PASSWORD="$RAW_APPLE_PASSWORD"
           [[ -n "$RAW_APPLE_TEAM_ID" ]] && export APPLE_TEAM_ID="$RAW_APPLE_TEAM_ID"
-          npx --yes @tauri-apps/cli@2 build --target "${{ matrix.rust_target }}" --bundles dmg
+
+          # Build .app bundle via Tauri CLI, then package .dmg with headless hdiutil (avoids Finder AppleScript hangs on Intel macOS CI)
+          npx --yes @tauri-apps/cli@2 build --target "${{ matrix.rust_target }}" --bundles app
+
+          APP_BUNDLE="src-tauri/target/${{ matrix.rust_target }}/release/bundle/macos/Holograph Studio.app"
+          DMG_DIR="src-tauri/target/${{ matrix.rust_target }}/release/bundle/dmg"
+          mkdir -p "$DMG_DIR"
+          VER="$(node -p "require('./src-tauri/tauri.conf.json').version")"
+          DMG_OUT="$DMG_DIR/Holograph Studio_${VER}_${{ matrix.label }}.dmg"
+
+          DMG_STAGE="$(mktemp -d)"
+          cp -R "$APP_BUNDLE" "$DMG_STAGE/"
+          ln -s /Applications "$DMG_STAGE/Applications"
+          hdiutil create -volname "Holograph Studio" -srcfolder "$DMG_STAGE" -ov -format UDZO "$DMG_OUT"
+          rm -rf "$DMG_STAGE"
+          ls -lh "$DMG_OUT"
 
       - name: Upload macOS DMG to GitHub Release
+        if: github.event_name != 'workflow_dispatch' || inputs.platforms != 'macos-x64-only' || matrix.label == 'x64'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
@@ -208,6 +238,7 @@ jobs:
           gh release upload "$RELEASE_TAG" "${files[@]}" --clobber
 
       - name: Upload macOS artifact backup
+        if: github.event_name != 'workflow_dispatch' || inputs.platforms != 'macos-x64-only' || matrix.label == 'x64'
         uses: actions/upload-artifact@v4
         with:
           name: holograph-studio-macos-${{ matrix.label }}
