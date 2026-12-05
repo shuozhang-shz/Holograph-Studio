@@ -1,0 +1,211 @@
+name: Release Holograph Studio
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to attach artifacts to (e.g. v0.1.0)'
+        required: false
+        default: 'v0.1.0'
+        type: string
+      platforms:
+        description: 'Target platforms to build'
+        required: false
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - macos-only
+          - windows-only
+      include_preset_data:
+        description: 'Embed 201.6 MiB CC BY-NC-SA 4.0 preset data pack (full offline installer)'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Build Windows (x64 NSIS)
+    if: github.event_name != 'workflow_dispatch' || inputs.platforms != 'macos-only'
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache Rust / Cargo build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Cache staged TinyTeX runtime
+        uses: actions/cache@v4
+        with:
+          path: runtime/tinytex
+          key: tinytex-v2026.12.04-Windows-${{ hashFiles('scripts/tinytex-packages.txt', 'scripts/fetch-tinytex.ps1') }}
+
+      - name: Cache staged portable Python runtime
+        uses: actions/cache@v4
+        with:
+          path: runtime/python
+          key: python-3.12.16-20261201-windows-x64-${{ hashFiles('scripts/requirements-core.txt', 'scripts/fetch-python-runtime.ps1') }}
+
+      - name: Install & build frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Stage Windows zero-install runtimes & resources
+        shell: pwsh
+        run: |
+          $argsList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'scripts/build-release.ps1', '-StageOnly')
+          if ('${{ inputs.include_preset_data }}' -eq 'true') {
+            $argsList += '-IncludePresetData'
+          }
+          & powershell.exe @argsList
+
+      - name: Build Tauri 2 Windows NSIS installer
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: .
+          args: --target x86_64-pc-windows-msvc --bundles nsis
+
+      - name: Upload Windows installer to GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          $files = Get-ChildItem "src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe" | Select-Object -ExpandProperty FullName
+          if (-not $files) { throw "No NSIS .exe produced" }
+          gh release view "$env:RELEASE_TAG" 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create "$env:RELEASE_TAG" --title "Holograph Studio $env:RELEASE_TAG" --draft --generate-notes
+          }
+          gh release upload "$env:RELEASE_TAG" @files --clobber
+
+      - name: Upload Windows artifact backup
+        uses: actions/upload-artifact@v4
+        with:
+          name: holograph-studio-windows-x64
+          path: src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
+          if-no-files-found: warn
+
+  build-macos:
+    name: Build macOS (${{ matrix.label }})
+    if: github.event_name != 'workflow_dispatch' || inputs.platforms != 'windows-only'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: aarch64
+            os: macos-14
+            rust_target: aarch64-apple-darwin
+            arch: arm64
+          - label: x64
+            os: macos-15-intel
+            rust_target: x86_64-apple-darwin
+            arch: x86_64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target }}
+
+      - name: Cache Rust / Cargo build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Cache staged TinyTeX runtime
+        uses: actions/cache@v4
+        with:
+          path: runtime/tinytex
+          key: tinytex-v2026.12.04-macOS-${{ hashFiles('scripts/tinytex-packages.txt', 'scripts/fetch-tinytex.sh') }}
+
+      - name: Cache staged portable Python runtime
+        uses: actions/cache@v4
+        with:
+          path: runtime/python-${{ matrix.arch }}
+          key: python-3.12.16-20261201-macos-${{ matrix.label }}-${{ hashFiles('scripts/requirements-core.txt', 'scripts/fetch-python-runtime.sh') }}
+
+      - name: Install & build frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Stage macOS zero-install runtimes & resources
+        env:
+          INCLUDE_PRESET_DATA: ${{ inputs.include_preset_data == true && '1' || '0' }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+        run: |
+          bash scripts/stage-resources.sh "${{ matrix.arch }}"
+
+      - name: Build Tauri 2 macOS DMG installer
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        with:
+          projectPath: .
+          args: --target ${{ matrix.rust_target }} --bundles dmg
+
+      - name: Upload macOS DMG to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          shopt -s nullglob
+          files=(src-tauri/target/${{ matrix.rust_target }}/release/bundle/dmg/*.dmg)
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "No macOS .dmg produced" >&2
+            exit 1
+          fi
+          if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" --title "Holograph Studio $RELEASE_TAG" --draft --generate-notes
+          fi
+          gh release upload "$RELEASE_TAG" "${files[@]}" --clobber
+
+      - name: Upload macOS artifact backup
+        uses: actions/upload-artifact@v4
+        with:
+          name: holograph-studio-macos-${{ matrix.label }}
+          path: src-tauri/target/${{ matrix.rust_target }}/release/bundle/dmg/*.dmg
+          if-no-files-found: warn
