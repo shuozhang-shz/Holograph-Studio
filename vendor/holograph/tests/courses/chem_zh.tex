@@ -1,0 +1,100 @@
+% Options for packages loaded elsewhere
+\PassOptionsToPackage{unicode}{hyperref}
+\PassOptionsToPackage{hyphens}{url}
+\documentclass[
+]{article}
+\usepackage{xcolor}
+\usepackage{amsmath,amssymb}
+\setcounter{secnumdepth}{-\maxdimen} % remove section numbering
+\usepackage{iftex}
+\ifPDFTeX
+  \usepackage[T1]{fontenc}
+  \usepackage[utf8]{inputenc}
+  \usepackage{textcomp} % provide euro and other symbols
+\else % if luatex or xetex
+  \usepackage{unicode-math} % this also loads fontspec
+  \defaultfontfeatures{Scale=MatchLowercase}
+  \defaultfontfeatures[\rmfamily]{Ligatures=TeX,Scale=1}
+\fi
+\usepackage{lmodern}
+\ifPDFTeX\else
+  % xetex/luatex font selection
+\fi
+% Use upquote if available, for straight quotes in verbatim environments
+\IfFileExists{upquote.sty}{\usepackage{upquote}}{}
+\IfFileExists{microtype.sty}{% use microtype if available
+  \usepackage[]{microtype}
+  \UseMicrotypeSet[protrusion]{basicmath} % disable protrusion for tt fonts
+}{}
+\makeatletter
+\@ifundefined{KOMAClassName}{% if non-KOMA class
+  \IfFileExists{parskip.sty}{%
+    \usepackage{parskip}
+  }{% else
+    \setlength{\parindent}{0pt}
+    \setlength{\parskip}{6pt plus 2pt minus 1pt}}
+}{% if KOMA class
+  \KOMAoptions{parskip=half}}
+\makeatother
+\setlength{\emergencystretch}{3em} % prevent overfull lines
+\providecommand{\tightlist}{%
+  \setlength{\itemsep}{0pt}\setlength{\parskip}{0pt}}
+\usepackage{bookmark}
+\IfFileExists{xurl.sty}{\usepackage{xurl}}{} % add URL line breaks if available
+\urlstyle{same}
+\hypersetup{
+  hidelinks,
+  pdfcreator={LaTeX via pandoc}}
+
+\author{}
+\date{}
+
+\begin{document}
+
+\section{普通化学 作业 2}\label{ux666eux901aux5316ux5b66-ux4f5cux4e1a-2}
+
+\begin{enumerate}
+\def\labelenumi{\arabic{enumi}.}
+\tightlist
+\item
+  配平并写出反应方程式：
+\end{enumerate}
+
+\[
+\ce{2KMnO4 + 16HCl -> 2KCl + 2MnCl2 + 5Cl2 ^ + 8H2O}
+\]
+
+\begin{enumerate}
+\def\labelenumi{\arabic{enumi}.}
+\setcounter{enumi}{1}
+\tightlist
+\item
+  已知
+  \(\ce{N2 + 3H2 <=> 2NH3}\)，\(\Delta_r H_m^\ominus = -92.4\ \mathrm{kJ \cdot mol^{-1}}\)。升高温度，平衡向哪个方向移动？
+\end{enumerate}
+
+解：正反应放热，升高温度平衡向逆反应方向移动，\(K^\ominus\)
+减小。由范特霍夫方程
+
+\[
+\ln\frac{K_2^\ominus}{K_1^\ominus} = \frac{\Delta_r H_m^\ominus}{R}\left(\frac{1}{T_1} - \frac{1}{T_2}\right)
+\]
+
+\begin{enumerate}
+\def\labelenumi{\arabic{enumi}.}
+\setcounter{enumi}{2}
+\tightlist
+\item
+  计算 \(0.10\ \mathrm{mol \cdot L^{-1}}\) \(\ce{CH3COOH}\) 溶液的
+  pH，已知 \(K_a = 1.8 \times 10^{-5}\)。
+\end{enumerate}
+
+解：\(c/K_a > 500\)，可用近似公式
+
+\[
+[\ce{H+}] = \sqrt{K_a c} = \sqrt{1.8 \times 10^{-6}} \approx 1.34 \times 10^{-3}\ \mathrm{mol \cdot L^{-1}}
+\]
+
+所以 \(\mathrm{pH} = -\lg[\ce{H+}] \approx 2.87\)。
+
+\end{document}

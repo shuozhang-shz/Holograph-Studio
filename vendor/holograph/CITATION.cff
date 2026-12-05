@@ -1,0 +1,11 @@
+cff-version: 1.2.0
+message: "If you use Holograph, please cite it as below."
+title: "Holograph: LaTeX solutions, handwritten"
+authors:
+  - family-names: Sun
+    given-names: Feynman
+version: 0.1.0
+date-released: 2026-11-27
+license: MIT
+repository-code: "https://github.com/Feynman724/holograph"
+url: "https://blog.oppenheimer123.xyz/projects/holograph/"

@@ -1,0 +1,14 @@
+# downloaded data and models (holograph download, docs/own-hand.md) and everything generated
+data/
+runs/
+third_party/
+out/
+*_手写*
+holograph_收集单/
+# Python
+__pycache__/
+*.pyc
+*.egg-info/
+.venv*/
+.pytest_cache/
+.DS_Store

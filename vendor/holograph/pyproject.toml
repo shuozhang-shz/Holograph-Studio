@@ -1,0 +1,56 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "holograph"
+version = "0.1.0"
+description = "Does your handwritten homework: a neural network writes a Markdown / LaTeX solution out stroke by stroke, formulas and TikZ figures included, as an iPad-style PDF or a photo of paper."
+readme = "README.md"
+requires-python = ">=3.10"
+# The code is MIT. The preset hands and symbol glyphs (holograph download) are CC BY-NC-SA 4.0 and come from
+# models and data with their own terms; see DATA_LICENSE.md.
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Feynman Sun" }]
+keywords = ["handwriting", "handwriting-generation", "latex", "markdown", "homework", "chinese", "pen-trajectory"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Topic :: Multimedia :: Graphics",
+    "Topic :: Text Processing :: Markup :: LaTeX",
+]
+# Writing with a preset hand: CPU only, no torch. XeLaTeX (TeX Live or MacTeX) is needed too; it is not a Python package.
+dependencies = [
+    "numpy>=1.24",
+    "scipy>=1.10",
+    "pillow>=10",
+    "opencv-python-headless>=4.8",   # paper, photo and scan looks
+    "matplotlib>=3.8",               # glyph paths, the mathtext engine
+    "pymupdf>=1.23",                 # reading XeLaTeX's PDFs, writing vector PDFs, reading homework PDFs
+    "fonttools>=4.40",
+    "pypandoc_binary>=1.13",         # bundles pandoc (or install pandoc yourself and set FN_PANDOC)
+    "tqdm",
+    "tomli>=2; python_version < '3.11'",
+]
+
+[project.optional-dependencies]
+# Your own hand, and generating characters a preset does not have: NVIDIA GPU, a CUDA build of PyTorch,
+# the SDT code and weights (https://github.com/dailenson/SDT) and the models listed in docs/data.md.
+gpu = ["torch>=2.1", "torchvision>=0.16", "easydict", "einops", "pyyaml", "lmdb"]
+photo = ["pillow-heif"]               # glyph-sheet photos taken as HEIC
+dev = ["pytest"]
+all = ["holograph[gpu,photo]"]
+
+[project.urls]
+Homepage = "https://blog.oppenheimer123.xyz/projects/holograph/"
+Source = "https://github.com/Feynman724/holograph"
+
+[project.scripts]
+holograph = "holograph.cli:main"
+
+[tool.setuptools]
+# The modules read data/ and runs/ relative to the repository: install with pip install -e .
+packages = { find = { include = ["holograph*", "p1*", "p2*", "p3*", "p6*", "p7*", "p8*", "p9*", "p10*", "p11*", "bench*"] } }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

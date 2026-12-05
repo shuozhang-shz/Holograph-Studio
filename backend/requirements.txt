@@ -1,0 +1,22 @@
+# Holograph Studio Core Python Sidecar Dependencies (CPU rendering + HTTP/SSE API)
+# Pin pymupdf < 2.0 to avoid pymupdf 2.2 transitively pulling onnxruntime + pymupdf4llm (~50-80 MB unused bloat).
+# Pin numpy 2.x across Windows and macOS bundles for cross-platform .holograph-hand pickle compatibility.
+
+numpy>=2.0,<3.0
+scipy>=1.10
+pillow>=10
+opencv-python-headless>=4.8
+matplotlib>=3.8
+pymupdf>=1.24,<2.0
+fonttools>=4.40
+pypandoc_binary>=1.13
+tqdm>=4.65
+
+# Minimal pure-Python sidecar HTTP/SSE server
+fastapi>=0.115
+uvicorn>=0.30
+python-multipart>=0.0.9
+
+# Test / dev dependencies (not required in production runtime bundle)
+# httpx>=0.27
+# pytest>=8.0

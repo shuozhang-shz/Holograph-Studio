@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "holograph-studio-server"
+version = "0.1.0"
+description = "Local HTTP/JSON + SSE sidecar backend for Holograph Studio."
+requires-python = ">=3.10"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    "python-multipart>=0.0.9",
+]
+
+[project.scripts]
+holograph-studio-server = "holograph_studio_server.__main__:main"
+
+[tool.setuptools]
+packages = { find = { include = ["holograph_studio_server*"] } }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = [".", "tests"]

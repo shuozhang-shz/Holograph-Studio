@@ -1,0 +1,96 @@
+% Options for packages loaded elsewhere
+\PassOptionsToPackage{unicode}{hyperref}
+\PassOptionsToPackage{hyphens}{url}
+\documentclass[
+]{article}
+\usepackage{xcolor}
+\usepackage{amsmath,amssymb}
+\setcounter{secnumdepth}{-\maxdimen} % remove section numbering
+\usepackage{iftex}
+\ifPDFTeX
+  \usepackage[T1]{fontenc}
+  \usepackage[utf8]{inputenc}
+  \usepackage{textcomp} % provide euro and other symbols
+\else % if luatex or xetex
+  \usepackage{unicode-math} % this also loads fontspec
+  \defaultfontfeatures{Scale=MatchLowercase}
+  \defaultfontfeatures[\rmfamily]{Ligatures=TeX,Scale=1}
+\fi
+\usepackage{lmodern}
+\ifPDFTeX\else
+  % xetex/luatex font selection
+\fi
+% Use upquote if available, for straight quotes in verbatim environments
+\IfFileExists{upquote.sty}{\usepackage{upquote}}{}
+\IfFileExists{microtype.sty}{% use microtype if available
+  \usepackage[]{microtype}
+  \UseMicrotypeSet[protrusion]{basicmath} % disable protrusion for tt fonts
+}{}
+\makeatletter
+\@ifundefined{KOMAClassName}{% if non-KOMA class
+  \IfFileExists{parskip.sty}{%
+    \usepackage{parskip}
+  }{% else
+    \setlength{\parindent}{0pt}
+    \setlength{\parskip}{6pt plus 2pt minus 1pt}}
+}{% if KOMA class
+  \KOMAoptions{parskip=half}}
+\makeatother
+\setlength{\emergencystretch}{3em} % prevent overfull lines
+\providecommand{\tightlist}{%
+  \setlength{\itemsep}{0pt}\setlength{\parskip}{0pt}}
+\usepackage{bookmark}
+\IfFileExists{xurl.sty}{\usepackage{xurl}}{} % add URL line breaks if available
+\urlstyle{same}
+\hypersetup{
+  hidelinks,
+  pdfcreator={LaTeX via pandoc}}
+
+\author{}
+\date{}
+
+\begin{document}
+
+\section{Signals and Systems --- Homework
+5}\label{signals-and-systems-homework-5}
+
+\begin{enumerate}
+\def\labelenumi{\arabic{enumi}.}
+\tightlist
+\item
+  Find the Fourier transform of \(x(t) = e^{-at}u(t)\), \(a > 0\).
+\end{enumerate}
+
+\[
+X(j\omega) = \int_{-\infty}^{\infty} x(t) e^{-j\omega t}\, dt = \int_0^{\infty} e^{-(a + j\omega)t}\, dt = \frac{1}{a + j\omega}.
+\]
+
+\begin{enumerate}
+\def\labelenumi{\arabic{enumi}.}
+\setcounter{enumi}{1}
+\tightlist
+\item
+  A causal LTI system is described by
+  \(y''(t) + 3y'(t) + 2y(t) = x(t)\). Find \(H(s)\) and the impulse
+  response.
+\end{enumerate}
+
+Solution. Taking the Laplace transform,
+
+\begin{align*}
+H(s) &= \frac{Y(s)}{X(s)} = \frac{1}{s^2 + 3s + 2} = \frac{1}{s+1} - \frac{1}{s+2}, \\
+h(t) &= \left(e^{-t} - e^{-2t}\right) u(t).
+\end{align*}
+
+\begin{enumerate}
+\def\labelenumi{\arabic{enumi}.}
+\setcounter{enumi}{2}
+\item
+  The \(z\)-transform of \(x[n] = \left(\frac{1}{2}\right)^n u[n]\) is
+  \(X(z) = \dfrac{1}{1 - \frac{1}{2}z^{-1}}\), with ROC
+  \(|z| > \frac{1}{2}\).
+\item
+  Convolution: \(y[n] = \sum_{k=-\infty}^{\infty} x[k]\, h[n-k]\).
+\end{enumerate}
+
+\end{document}

@@ -1,0 +1,105 @@
+% Options for packages loaded elsewhere
+\PassOptionsToPackage{unicode}{hyperref}
+\PassOptionsToPackage{hyphens}{url}
+\documentclass[
+]{article}
+\usepackage{xcolor}
+\usepackage{amsmath,amssymb}
+\setcounter{secnumdepth}{-\maxdimen} % remove section numbering
+\usepackage{iftex}
+\ifPDFTeX
+  \usepackage[T1]{fontenc}
+  \usepackage[utf8]{inputenc}
+  \usepackage{textcomp} % provide euro and other symbols
+\else % if luatex or xetex
+  \usepackage{unicode-math} % this also loads fontspec
+  \defaultfontfeatures{Scale=MatchLowercase}
+  \defaultfontfeatures[\rmfamily]{Ligatures=TeX,Scale=1}
+\fi
+\usepackage{lmodern}
+\ifPDFTeX\else
+  % xetex/luatex font selection
+\fi
+% Use upquote if available, for straight quotes in verbatim environments
+\IfFileExists{upquote.sty}{\usepackage{upquote}}{}
+\IfFileExists{microtype.sty}{% use microtype if available
+  \usepackage[]{microtype}
+  \UseMicrotypeSet[protrusion]{basicmath} % disable protrusion for tt fonts
+}{}
+\makeatletter
+\@ifundefined{KOMAClassName}{% if non-KOMA class
+  \IfFileExists{parskip.sty}{%
+    \usepackage{parskip}
+  }{% else
+    \setlength{\parindent}{0pt}
+    \setlength{\parskip}{6pt plus 2pt minus 1pt}}
+}{% if KOMA class
+  \KOMAoptions{parskip=half}}
+\makeatother
+\setlength{\emergencystretch}{3em} % prevent overfull lines
+\providecommand{\tightlist}{%
+  \setlength{\itemsep}{0pt}\setlength{\parskip}{0pt}}
+\usepackage{bookmark}
+\IfFileExists{xurl.sty}{\usepackage{xurl}}{} % add URL line breaks if available
+\urlstyle{same}
+\hypersetup{
+  hidelinks,
+  pdfcreator={LaTeX via pandoc}}
+
+\author{}
+\date{}
+
+\begin{document}
+
+\section{Quantum Mechanics I --- Problem Set
+4}\label{quantum-mechanics-i-problem-set-4}
+
+\begin{enumerate}
+\def\labelenumi{\arabic{enumi}.}
+\tightlist
+\item
+  A particle in an infinite square well of width \(a\) has
+  eigenfunctions \(\psi_n(x) = \sqrt{\frac{2}{a}}\sin\frac{n\pi x}{a}\).
+  Show that they are orthonormal.
+\end{enumerate}
+
+\[
+\int_0^a \psi_m^*(x)\psi_n(x)\, dx = \frac{2}{a}\int_0^a \sin\frac{m\pi x}{a}\sin\frac{n\pi x}{a}\, dx = \delta_{mn}.
+\]
+
+\begin{enumerate}
+\def\labelenumi{\arabic{enumi}.}
+\setcounter{enumi}{1}
+\tightlist
+\item
+  Compute the commutator \([\hat{x}, \hat{p}]\).
+\end{enumerate}
+
+Acting on a test function \(f(x)\), with
+\(\hat{p} = -i\hbar\frac{\partial}{\partial x}\),
+
+\[
+[\hat{x}, \hat{p}] f = -i\hbar\left(x \frac{\partial f}{\partial x} - \frac{\partial (x f)}{\partial x}\right) = i\hbar f,
+\]
+
+so \([\hat{x}, \hat{p}] = i\hbar\).
+
+\begin{enumerate}
+\def\labelenumi{\arabic{enumi}.}
+\setcounter{enumi}{2}
+\tightlist
+\item
+  For the harmonic oscillator,
+  \(\hat{a}|n\rangle = \sqrt{n}\,|n-1\rangle\) and
+  \(\hat{a}^\dagger|n\rangle = \sqrt{n+1}\,|n+1\rangle\). Find
+  \(\langle n | \hat{x}^2 | n \rangle\).
+\end{enumerate}
+
+Solution. With
+\(\hat{x} = \sqrt{\frac{\hbar}{2m\omega}}\left(\hat{a} + \hat{a}^\dagger\right)\),
+
+\[
+\langle n | \hat{x}^2 | n \rangle = \frac{\hbar}{2m\omega}(2n + 1).
+\]
+
+\end{document}

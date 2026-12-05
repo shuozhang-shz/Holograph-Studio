@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>formulanet P3</title>
+<style>
+/* Layout: one section per sheet user; held-out lines as three aligned rows, then the pages in a two-column grid. */
+:root {
+  --bg: #f3f2ee; --surface: #ffffff; --fg: #1c1d21; --muted: #62646d; --rule: #dcdad3;
+  --real: #2f6b4f; --mine: #2c4c9e; --other: #8a5a14;
+  --font-body: "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+  --font-mono: ui-monospace, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #15161a; --surface: #1d1f24; --fg: #e9e9ec; --muted: #a0a3ad; --rule: #30333a;
+          --real: #7fcfa6; --mine: #9db4f5; --other: #e2b46d; color-scheme: dark; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font-family: var(--font-body); font-size: 15px; line-height: 1.6;
+       padding: 28px max(16px, env(safe-area-inset-right, 0px)) 64px max(16px, env(safe-area-inset-left, 0px)); }
+.wrap { max-width: 1180px; margin: 0 auto; display: grid; gap: 28px; }
+h1 { font-size: 26px; margin: 0; }
+h2 { font-size: 20px; margin: 0; display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+h2 small { font-size: 13px; color: var(--muted); font-weight: 400; }
+h3 { font-size: 15px; margin: 0; color: var(--muted); font-weight: 500; }
+.lead { color: var(--muted); margin: 0; max-width: 72ch; }
+.tabs { display: flex; gap: 8px; flex-wrap: wrap; }
+.tabs button { font: inherit; padding: 6px 14px; border-radius: 18px; border: 1px solid var(--rule); background: var(--surface); color: var(--fg); cursor: pointer; }
+.tabs button[aria-pressed="true"] { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+section.user { display: grid; gap: 18px; }
+.card { background: var(--surface); border: 1px solid var(--rule); border-radius: 10px; padding: 16px; display: grid; gap: 12px; min-width: 0; }
+.trio { display: grid; gap: 6px; }
+.trio .row { display: grid; grid-template-columns: 74px minmax(0, 1fr); gap: 10px; align-items: center; }
+.trio .tag { font-size: 12.5px; font-weight: 500; }
+.tag.real { color: var(--real); } .tag.mine { color: var(--mine); } .tag.other { color: var(--other); }
+.trio img { max-width: 100%; height: auto; display: block; background: #fff; border-radius: 4px; }
+.text { font-family: var(--font-mono); font-size: 13px; color: var(--muted); }
+.pages { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+@media (max-width: 760px) { .pages { grid-template-columns: 1fr; } }
+.pages figure { margin: 0; display: grid; gap: 6px; }
+.pages img { width: 100%; height: auto; border: 1px solid var(--rule); border-radius: 6px; background: #fff; }
+.pages figcaption { font-size: 13px; color: var(--muted); }
+.check img { max-width: 100%; height: auto; background: #fff; border-radius: 6px; }
+.note { font-size: 13px; color: var(--muted); margin: 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header style="display:grid;gap:8px">
+    <h1>formulanet P3：照字形表写</h1>
+    <p class="lead">每位用户只给了一张字形表：15 个汉字、20 个数字、15 个字母、12 个符号和两行自然书写。下面先把字形表上没用来生成的两行（检验行）和生成的同一句话并排，再看用字形表写出的整页。CASIA 书写者的字形表是用他们的真迹模拟的，仅供本地研究查看。</p>
+  </header>
+  <div class="tabs" id="tabs" role="group" aria-label="用户"></div>
+  <div id="host"></div>
+</div>
+<script>
+/*DATA*/
+const names = Object.keys(DATA);
+const label = w => w === "me" ? "你" : `${w}（模拟）`;
+const tabs = document.getElementById("tabs"), host = document.getElementById("host");
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+function show(w) {
+  [...tabs.children].forEach(b => b.setAttribute("aria-pressed", String(b.dataset.w === w)));
+  host.textContent = "";
+  const d = DATA[w], sec = el("section", "user");
+  const h = el("h2"); h.append(el("span", null, label(w)));
+  if (d.summary) h.append(el("small", null, d.summary));
+  sec.append(h);
+  const lines = el("div", "card");
+  lines.append(el("h3", null, "检验行：真迹和生成的同一句话"));
+  lines.append(el("p", "note", "真迹是本人写的、生成时程序没见过的那两行；“照字形表”只用了本人的字形表；“照别人的表”用的是另一位用户的字形表，作对照。"));
+  d.lines.forEach(it => {
+    const t = el("div", "trio");
+    t.append(el("div", "text", it.text));
+    [["real", "真迹"], ["mine", "照字形表"], ["other", "照别人的表"]].forEach(([k, name]) => {
+      if (!it[k]) return;
+      const r = el("div", "row");
+      r.append(el("span", "tag " + k, name));
+      const im = el("img"); im.src = it[k].src; im.alt = `${name}：${it.text}`; im.loading = "lazy";
+      r.append(im); t.append(r);
+    });
+    lines.append(t);
+  });
+  sec.append(lines);
+  const pages = el("div", "card");
+  pages.append(el("h3", null, "用字形表写的整页"));
+  const grid = el("div", "pages");
+  d.pages.forEach(p => {
+    const f = el("figure"); const im = el("img"); im.src = p.src; im.alt = p.title; im.loading = "lazy";
+    f.append(el("figcaption", null, p.title), im); grid.append(f);
+  });
+  pages.append(grid);
+  sec.append(pages);
+  const chk = el("div", "card check");
+  chk.append(el("h3", null, "字形表读进来的样子"));
+  chk.append(el("p", "note", "上面是方格里写的字；下面是四行自然书写，绿框是识别器认可的字，橙框是没认准的（不参与估计）。"));
+  const im = el("img"); im.src = d.check; im.alt = "字形表检查图"; chk.append(im);
+  sec.append(chk);
+  host.append(sec);
+}
+names.forEach(w => { const b = el("button", null, label(w)); b.type = "button"; b.dataset.w = w; b.addEventListener("click", () => show(w)); tabs.append(b); });
+show(names.includes("me") ? "me" : names[0]);
+</script>
+</body>
+</html>

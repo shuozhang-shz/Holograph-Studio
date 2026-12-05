@@ -1,0 +1,92 @@
+% Options for packages loaded elsewhere
+\PassOptionsToPackage{unicode}{hyperref}
+\PassOptionsToPackage{hyphens}{url}
+\documentclass[
+]{article}
+\usepackage{xcolor}
+\usepackage{amsmath,amssymb}
+\setcounter{secnumdepth}{-\maxdimen} % remove section numbering
+\usepackage{iftex}
+\ifPDFTeX
+  \usepackage[T1]{fontenc}
+  \usepackage[utf8]{inputenc}
+  \usepackage{textcomp} % provide euro and other symbols
+\else % if luatex or xetex
+  \usepackage{unicode-math} % this also loads fontspec
+  \defaultfontfeatures{Scale=MatchLowercase}
+  \defaultfontfeatures[\rmfamily]{Ligatures=TeX,Scale=1}
+\fi
+\usepackage{lmodern}
+\ifPDFTeX\else
+  % xetex/luatex font selection
+\fi
+% Use upquote if available, for straight quotes in verbatim environments
+\IfFileExists{upquote.sty}{\usepackage{upquote}}{}
+\IfFileExists{microtype.sty}{% use microtype if available
+  \usepackage[]{microtype}
+  \UseMicrotypeSet[protrusion]{basicmath} % disable protrusion for tt fonts
+}{}
+\makeatletter
+\@ifundefined{KOMAClassName}{% if non-KOMA class
+  \IfFileExists{parskip.sty}{%
+    \usepackage{parskip}
+  }{% else
+    \setlength{\parindent}{0pt}
+    \setlength{\parskip}{6pt plus 2pt minus 1pt}}
+}{% if KOMA class
+  \KOMAoptions{parskip=half}}
+\makeatother
+\setlength{\emergencystretch}{3em} % prevent overfull lines
+\providecommand{\tightlist}{%
+  \setlength{\itemsep}{0pt}\setlength{\parskip}{0pt}}
+\usepackage{bookmark}
+\IfFileExists{xurl.sty}{\usepackage{xurl}}{} % add URL line breaks if available
+\urlstyle{same}
+\hypersetup{
+  hidelinks,
+  pdfcreator={LaTeX via pandoc}}
+
+\author{}
+\date{}
+
+\begin{document}
+
+\section{数学物理方程 作业
+4}\label{ux6570ux5b66ux7269ux7406ux65b9ux7a0b-ux4f5cux4e1a-4}
+
+\begin{enumerate}
+\def\labelenumi{\arabic{enumi}.}
+\tightlist
+\item
+  用分离变量法求解
+\end{enumerate}
+
+\[
+\begin{cases}
+u_t = a^2 u_{xx}, & 0 < x < l,\ t > 0, \\
+u(0, t) = u(l, t) = 0, \\
+u(x, 0) = \varphi(x).
+\end{cases}
+\]
+
+解：令 \(u = X(x)T(t)\)，得
+\(X'' + \lambda X = 0\)，\(T' + a^2\lambda T = 0\)。特征值
+\(\lambda_n = \left(\dfrac{n\pi}{l}\right)^2\)，所以
+
+\[
+u(x, t) = \sum_{n=1}^{\infty} C_n e^{-\left(\frac{n\pi a}{l}\right)^2 t}\sin\frac{n\pi x}{l}, \quad C_n = \frac{2}{l}\int_0^l \varphi(\xi)\sin\frac{n\pi \xi}{l}\, d\xi .
+\]
+
+\begin{enumerate}
+\def\labelenumi{\arabic{enumi}.}
+\setcounter{enumi}{1}
+\tightlist
+\item
+  达朗贝尔公式：
+\end{enumerate}
+
+\[
+u(x, t) = \frac{\varphi(x + at) + \varphi(x - at)}{2} + \frac{1}{2a}\int_{x - at}^{x + at} \psi(s)\, ds
+\]
+
+\end{document}

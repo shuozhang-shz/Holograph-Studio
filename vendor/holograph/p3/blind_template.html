@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>formulanet P3 盲测</title>
+<style>
+/* Layout: one question at a time, two candidate lines stacked as large buttons. */
+:root {
+  --bg: #f4f3ef; --surface: #ffffff; --fg: #1d1e22; --muted: #63656e; --rule: #d9d7cf; --accent: #2c4c9e; --accent-soft: #e6ebf7;
+  --font-body: "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+  --font-mono: ui-monospace, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #15161a; --surface: #1e2025; --fg: #eaeaee; --muted: #a1a4ad; --rule: #33363d; --accent: #9db4f5; --accent-soft: #243050; color-scheme: dark; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font-family: var(--font-body); font-size: 16px; line-height: 1.6;
+       padding: 24px max(16px, env(safe-area-inset-right, 0px)) 56px max(16px, env(safe-area-inset-left, 0px)); }
+.wrap { max-width: 980px; margin: 0 auto; display: grid; gap: 18px; }
+h1 { font-size: 24px; margin: 0; }
+.muted { color: var(--muted); }
+.bar { height: 6px; background: var(--rule); border-radius: 3px; overflow: hidden; }
+.bar i { display: block; height: 100%; background: var(--accent); }
+.q { font-size: 18px; font-weight: 500; margin: 0; }
+.opt { display: block; width: 100%; padding: 14px; border: 2px solid var(--rule); border-radius: 10px; background: var(--surface); cursor: pointer; text-align: left; color: var(--fg); font: inherit; }
+.opt:hover, .opt:focus-visible { border-color: var(--accent); outline: none; }
+.opt img { max-width: 100%; height: auto; display: block; background: #fff; border-radius: 4px; }
+.opt .k { font-family: var(--font-mono); font-size: 13px; color: var(--muted); }
+.page { max-width: 100%; height: auto; display: block; border: 1px solid var(--rule); border-radius: 6px; background: #fff; }
+.scale { display: flex; gap: 8px; flex-wrap: wrap; }
+.scale button, .btn { font: inherit; padding: 10px 16px; border-radius: 8px; border: 1px solid var(--rule); background: var(--surface); color: var(--fg); cursor: pointer; min-width: 48px; }
+.btn.primary { background: var(--accent); color: var(--surface); border-color: var(--accent); }
+textarea { width: 100%; min-height: 110px; font-family: var(--font-mono); font-size: 12px; }
+.card { background: var(--surface); border: 1px solid var(--rule); border-radius: 10px; padding: 16px; display: grid; gap: 10px; }
+</style>
+</head>
+<body>
+<div class="wrap" id="app"></div>
+<script>
+/*DATA*/
+const KEY = "fn-" + DATA.version;
+let S = { part: 0, i: 0, a1: [], a2: [], a3: [], t0: 0 };
+try { const v = localStorage.getItem(KEY); if (v) S = JSON.parse(v); } catch (e) {}
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
+const app = document.getElementById("app");
+const n = DATA.t1.length + DATA.t2.length + DATA.t3.length;
+function progress() { return S.a1.length + S.a2.length + S.a3.length; }
+function head(title, note) {
+  return `<h1>${title}</h1><div class="bar"><i style="width:${100 * progress() / n}%"></i></div>${note ? `<p class="muted" style="margin:0">${note}</p>` : ""}`;
+}
+function render() {
+  S.t0 = performance.now();
+  if (S.part === 0) {
+    app.innerHTML = head("formulanet P3 盲测") + `<div class="card">
+      <p style="margin:0">一共三部分，大约 10 分钟。所有的字都用同一支“笔”画出来，所以笔触看不出差别，只看字的写法、大小、倾斜和间距。</p>
+      <p style="margin:0">1. 找真迹：两行里有一行是你自己写的（字形表最后两行），另一行是程序照你的字形表生成的。挑你觉得是自己写的那行。<br>
+      2. 哪行更像你的字：两行都是生成的，一行照你的字形表，一行照别人的。挑更像你写的那行。<br>
+      3. 给整页打分：1 = 完全不像我写的，5 = 像我写的。</p>
+      <p class="muted" style="margin:0">凭第一感觉选，不确定也选一个。做到一半关掉也没关系，下次打开会接着做。</p>
+      <button class="btn primary" id="go">开始</button></div>`;
+    document.getElementById("go").onclick = () => { S.part = 1; S.i = 0; save(); render(); };
+    return;
+  }
+  if (S.part === 1 && S.i >= DATA.t1.length) { S.part = 2; S.i = 0; }
+  if (S.part === 2 && S.i >= DATA.t2.length) { S.part = 3; S.i = 0; }
+  if (S.part === 3 && S.i >= DATA.t3.length) { S.part = 4; }
+  if (S.part === 1 || S.part === 2) {
+    const t = (S.part === 1 ? DATA.t1 : DATA.t2)[S.i];
+    const q = S.part === 1 ? "哪一行是你自己写的？" : "哪一行更像你写的字？";
+    app.innerHTML = head(`第 ${S.part} 部分 · ${S.i + 1} / ${(S.part === 1 ? DATA.t1 : DATA.t2).length}`) +
+      `<p class="q">${q}</p>
+       <button class="opt" data-k="a"><span class="k">上</span><img alt="上面一行" src="${IMG[t.a]}"></button>
+       <button class="opt" data-k="b"><span class="k">下</span><img alt="下面一行" src="${IMG[t.b]}"></button>`;
+    app.querySelectorAll(".opt").forEach(b => b.onclick = () => {
+      const ms = performance.now() - S.t0;
+      if (S.part === 1) S.a1.push({ id: t.id, ok: b.dataset.k === t.real ? 1 : 0, ms });
+      else S.a2.push({ id: t.id, other: t.other, ok: b.dataset.k === t.mine ? 1 : 0, ms });
+      S.i++; save(); render();
+    });
+    return;
+  }
+  if (S.part === 3) {
+    const t = DATA.t3[S.i];
+    app.innerHTML = head(`第 3 部分 · ${S.i + 1} / ${DATA.t3.length}`) +
+      `<p class="q">这一页像你写的吗？</p><img class="page" alt="${t.title}" src="${IMG[t.f]}">
+       <div class="scale">${[1, 2, 3, 4, 5].map(v => `<button data-v="${v}">${v}</button>`).join("")}</div>
+       <p class="muted" style="margin:0">1 = 完全不像　3 = 有点像　5 = 像我写的</p>`;
+    app.querySelectorAll(".scale button").forEach(b => b.onclick = () => {
+      S.a3.push({ id: t.id, v: +b.dataset.v, ms: performance.now() - S.t0 }); S.i++; save(); render();
+    });
+    return;
+  }
+  const p1 = S.a1.reduce((s, a) => s + a.ok, 0), p2 = S.a2.reduce((s, a) => s + a.ok, 0);
+  const code = btoa(unescape(encodeURIComponent(JSON.stringify({ v: DATA.version,
+    a1: S.a1.map(a => [a.id, a.ok, Math.round(a.ms)]), a2: S.a2.map(a => [a.id, a.other, a.ok, Math.round(a.ms)]),
+    a3: S.a3.map(a => [a.id, a.v, Math.round(a.ms)]) }))));
+  app.innerHTML = head("做完了，谢谢") + `<div class="card">
+    <p style="margin:0">找真迹：${p1} / ${S.a1.length} 次挑中了你自己写的那行（50% 左右说明分不出来）。<br>
+    哪行更像你：${p2} / ${S.a2.length} 次挑了照你字形表生成的那行（越高越好）。</p>
+    <p style="margin:0">把下面这段结果码复制给 Claude：</p>
+    <textarea readonly id="code">${code}</textarea>
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn primary" id="copy">复制结果码</button><button class="btn" id="redo">清空重做</button></div></div>`;
+  document.getElementById("copy").onclick = async () => { const t = document.getElementById("code"); try { await navigator.clipboard.writeText(t.value); document.getElementById("copy").textContent = "已复制"; } catch (e) { t.select(); } };
+  document.getElementById("redo").onclick = () => { S = { part: 0, i: 0, a1: [], a2: [], a3: [], t0: 0 }; save(); render(); };
+}
+render();
+</script>
+</body>
+</html>

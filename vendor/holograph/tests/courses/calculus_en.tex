@@ -1,0 +1,105 @@
+% Options for packages loaded elsewhere
+\PassOptionsToPackage{unicode}{hyperref}
+\PassOptionsToPackage{hyphens}{url}
+\documentclass[
+]{article}
+\usepackage{xcolor}
+\usepackage{amsmath,amssymb}
+\setcounter{secnumdepth}{-\maxdimen} % remove section numbering
+\usepackage{iftex}
+\ifPDFTeX
+  \usepackage[T1]{fontenc}
+  \usepackage[utf8]{inputenc}
+  \usepackage{textcomp} % provide euro and other symbols
+\else % if luatex or xetex
+  \usepackage{unicode-math} % this also loads fontspec
+  \defaultfontfeatures{Scale=MatchLowercase}
+  \defaultfontfeatures[\rmfamily]{Ligatures=TeX,Scale=1}
+\fi
+\usepackage{lmodern}
+\ifPDFTeX\else
+  % xetex/luatex font selection
+\fi
+% Use upquote if available, for straight quotes in verbatim environments
+\IfFileExists{upquote.sty}{\usepackage{upquote}}{}
+\IfFileExists{microtype.sty}{% use microtype if available
+  \usepackage[]{microtype}
+  \UseMicrotypeSet[protrusion]{basicmath} % disable protrusion for tt fonts
+}{}
+\makeatletter
+\@ifundefined{KOMAClassName}{% if non-KOMA class
+  \IfFileExists{parskip.sty}{%
+    \usepackage{parskip}
+  }{% else
+    \setlength{\parindent}{0pt}
+    \setlength{\parskip}{6pt plus 2pt minus 1pt}}
+}{% if KOMA class
+  \KOMAoptions{parskip=half}}
+\makeatother
+\setlength{\emergencystretch}{3em} % prevent overfull lines
+\providecommand{\tightlist}{%
+  \setlength{\itemsep}{0pt}\setlength{\parskip}{0pt}}
+\usepackage{bookmark}
+\IfFileExists{xurl.sty}{\usepackage{xurl}}{} % add URL line breaks if available
+\urlstyle{same}
+\hypersetup{
+  hidelinks,
+  pdfcreator={LaTeX via pandoc}}
+
+\author{}
+\date{}
+
+\begin{document}
+
+\section{Calculus III --- Homework 8}\label{calculus-iii-homework-8}
+
+\begin{enumerate}
+\def\labelenumi{\arabic{enumi}.}
+\tightlist
+\item
+  Evaluate the double integral \(\iint_D (x^2 + y^2)\, dA\) where \(D\)
+  is the disk \(x^2 + y^2 \le 4\).
+\end{enumerate}
+
+Solution. In polar coordinates,
+
+\[
+\iint_D (x^2 + y^2)\, dA = \int_0^{2\pi}\!\!\int_0^2 r^2 \cdot r \, dr\, d\theta = 2\pi \cdot \frac{2^4}{4} = 8\pi .
+\]
+
+\begin{enumerate}
+\def\labelenumi{\arabic{enumi}.}
+\setcounter{enumi}{1}
+\tightlist
+\item
+  Find the gradient of \(f(x, y, z) = x e^{yz}\) and the directional
+  derivative at \((1, 0, 1)\) in the direction
+  \(\mathbf{u} = \frac{1}{\sqrt{3}}(1, 1, 1)\).
+\end{enumerate}
+
+Solution.
+\(\nabla f = \left(e^{yz},\; xz\,e^{yz},\; xy\,e^{yz}\right)\), so
+\(\nabla f(1,0,1) = (1, 1, 0)\) and
+
+\[
+D_{\mathbf{u}} f = \nabla f \cdot \mathbf{u} = \frac{2}{\sqrt{3}} .
+\]
+
+\begin{enumerate}
+\def\labelenumi{\arabic{enumi}.}
+\setcounter{enumi}{2}
+\tightlist
+\item
+  Determine whether the series converges:
+  \(\displaystyle\sum_{n=1}^{\infty} \frac{n!}{n^n}\).
+\end{enumerate}
+
+Solution. By the ratio test,
+
+\[
+\lim_{n \to \infty} \frac{a_{n+1}}{a_n} = \lim_{n \to \infty} \left(\frac{n}{n+1}\right)^n = \frac{1}{e} < 1,
+\]
+
+so the series converges.
+
+\end{document}

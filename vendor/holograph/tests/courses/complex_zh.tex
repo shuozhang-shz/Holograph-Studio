@@ -1,0 +1,99 @@
+% Options for packages loaded elsewhere
+\PassOptionsToPackage{unicode}{hyperref}
+\PassOptionsToPackage{hyphens}{url}
+\documentclass[
+]{article}
+\usepackage{xcolor}
+\usepackage{amsmath,amssymb}
+\setcounter{secnumdepth}{-\maxdimen} % remove section numbering
+\usepackage{iftex}
+\ifPDFTeX
+  \usepackage[T1]{fontenc}
+  \usepackage[utf8]{inputenc}
+  \usepackage{textcomp} % provide euro and other symbols
+\else % if luatex or xetex
+  \usepackage{unicode-math} % this also loads fontspec
+  \defaultfontfeatures{Scale=MatchLowercase}
+  \defaultfontfeatures[\rmfamily]{Ligatures=TeX,Scale=1}
+\fi
+\usepackage{lmodern}
+\ifPDFTeX\else
+  % xetex/luatex font selection
+\fi
+% Use upquote if available, for straight quotes in verbatim environments
+\IfFileExists{upquote.sty}{\usepackage{upquote}}{}
+\IfFileExists{microtype.sty}{% use microtype if available
+  \usepackage[]{microtype}
+  \UseMicrotypeSet[protrusion]{basicmath} % disable protrusion for tt fonts
+}{}
+\makeatletter
+\@ifundefined{KOMAClassName}{% if non-KOMA class
+  \IfFileExists{parskip.sty}{%
+    \usepackage{parskip}
+  }{% else
+    \setlength{\parindent}{0pt}
+    \setlength{\parskip}{6pt plus 2pt minus 1pt}}
+}{% if KOMA class
+  \KOMAoptions{parskip=half}}
+\makeatother
+\setlength{\emergencystretch}{3em} % prevent overfull lines
+\providecommand{\tightlist}{%
+  \setlength{\itemsep}{0pt}\setlength{\parskip}{0pt}}
+\usepackage{bookmark}
+\IfFileExists{xurl.sty}{\usepackage{xurl}}{} % add URL line breaks if available
+\urlstyle{same}
+\hypersetup{
+  hidelinks,
+  pdfcreator={LaTeX via pandoc}}
+
+\author{}
+\date{}
+
+\begin{document}
+
+\section{复变函数 作业 5}\label{ux590dux53d8ux51fdux6570-ux4f5cux4e1a-5}
+
+\begin{enumerate}
+\def\labelenumi{\arabic{enumi}.}
+\tightlist
+\item
+  计算积分 \(\oint_{|z|=2} \dfrac{e^z}{z(z-1)}\, dz\)。
+\end{enumerate}
+
+解：被积函数在 \(|z| < 2\) 内有两个一阶极点 \(z = 0\) 和 \(z = 1\)。
+
+\begin{align*}
+\operatorname{Res}_{z=0} &= \lim_{z \to 0} \frac{e^z}{z - 1} = -1, \\
+\operatorname{Res}_{z=1} &= \lim_{z \to 1} \frac{e^z}{z} = e,
+\end{align*}
+
+由留数定理，原式 \(= 2\pi i\,(e - 1)\)。
+
+\begin{enumerate}
+\def\labelenumi{\arabic{enumi}.}
+\setcounter{enumi}{1}
+\tightlist
+\item
+  把 \(f(z) = \dfrac{1}{(z-1)(z-2)}\) 在 \(1 < |z| < 2\)
+  内展开成洛朗级数。
+\end{enumerate}
+
+解：
+
+\[
+f(z) = \frac{1}{z-2} - \frac{1}{z-1} = -\sum_{n=0}^{\infty} \frac{z^n}{2^{n+1}} - \sum_{n=1}^{\infty} \frac{1}{z^n}
+\]
+
+\begin{enumerate}
+\def\labelenumi{\arabic{enumi}.}
+\setcounter{enumi}{2}
+\tightlist
+\item
+  验证 \(u = x^2 - y^2\) 是调和函数，并求解析函数 \(f(z) = u + iv\)。
+\end{enumerate}
+
+解：\(\dfrac{\partial^2 u}{\partial x^2} + \dfrac{\partial^2 u}{\partial y^2} = 2 - 2 = 0\)。由柯西---黎曼方程
+\(u_x = v_y\)，\(u_y = -v_x\)，得 \(v = 2xy + C\)，所以
+\(f(z) = z^2 + iC\)。
+
+\end{document}

@@ -1,0 +1,50 @@
+# Holograph Studio local runtimes & user data (never commit)
+runtime/
+HolographData/
+
+# Python environments, caches & packaging artifacts
+backend/.venv/
+**/__pycache__/
+**/*.pyc
+**/*.pyo
+**/*.pyd
+**/.pytest_cache/
+**/*.egg-info/
+.venv/
+
+# Frontend dependencies & production build output
+frontend/node_modules/
+frontend/dist/
+
+# Tauri 2 build outputs & staged release resources (keep resources/README.txt only)
+src-tauri/target/
+src-tauri/gen/
+src-tauri/resources/runtime/
+src-tauri/resources/app/
+src-tauri/resources/preload/
+src-tauri/resources/licenses/
+src-tauri/resources/THIRD_PARTY_LICENSES.md
+src-tauri/resources/LICENSE
+src-tauri/resources/DATA_LICENSE.md
+src-tauri/resources/NOTICE.md
+
+# Large archives, installers, model weights & user handwriting bundles
+*.tar.gz
+*.tgz
+*.zip
+*.7z
+*.exe
+*.dmg
+*.msi
+*.pkl
+*.pt
+*.pth
+*.holograph-hand
+
+# OS & editor clutter
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log
+.vscode/
+.idea/

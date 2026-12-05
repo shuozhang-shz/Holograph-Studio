@@ -1,0 +1,94 @@
+% Options for packages loaded elsewhere
+\PassOptionsToPackage{unicode}{hyperref}
+\PassOptionsToPackage{hyphens}{url}
+\documentclass[
+]{article}
+\usepackage{xcolor}
+\usepackage{amsmath,amssymb}
+\setcounter{secnumdepth}{-\maxdimen} % remove section numbering
+\usepackage{iftex}
+\ifPDFTeX
+  \usepackage[T1]{fontenc}
+  \usepackage[utf8]{inputenc}
+  \usepackage{textcomp} % provide euro and other symbols
+\else % if luatex or xetex
+  \usepackage{unicode-math} % this also loads fontspec
+  \defaultfontfeatures{Scale=MatchLowercase}
+  \defaultfontfeatures[\rmfamily]{Ligatures=TeX,Scale=1}
+\fi
+\usepackage{lmodern}
+\ifPDFTeX\else
+  % xetex/luatex font selection
+\fi
+% Use upquote if available, for straight quotes in verbatim environments
+\IfFileExists{upquote.sty}{\usepackage{upquote}}{}
+\IfFileExists{microtype.sty}{% use microtype if available
+  \usepackage[]{microtype}
+  \UseMicrotypeSet[protrusion]{basicmath} % disable protrusion for tt fonts
+}{}
+\makeatletter
+\@ifundefined{KOMAClassName}{% if non-KOMA class
+  \IfFileExists{parskip.sty}{%
+    \usepackage{parskip}
+  }{% else
+    \setlength{\parindent}{0pt}
+    \setlength{\parskip}{6pt plus 2pt minus 1pt}}
+}{% if KOMA class
+  \KOMAoptions{parskip=half}}
+\makeatother
+\setlength{\emergencystretch}{3em} % prevent overfull lines
+\providecommand{\tightlist}{%
+  \setlength{\itemsep}{0pt}\setlength{\parskip}{0pt}}
+\usepackage{bookmark}
+\IfFileExists{xurl.sty}{\usepackage{xurl}}{} % add URL line breaks if available
+\urlstyle{same}
+\hypersetup{
+  hidelinks,
+  pdfcreator={LaTeX via pandoc}}
+
+\author{}
+\date{}
+
+\begin{document}
+
+\section{物理化学 作业 5}\label{ux7269ux7406ux5316ux5b66-ux4f5cux4e1a-5}
+
+\begin{enumerate}
+\def\labelenumi{\arabic{enumi}.}
+\tightlist
+\item
+  反应 \(\ce{2NO2 <=> N2O4}\) 在 \(298\ \mathrm{K}\) 时
+  \(\Delta_r G_m^\ominus = -4.73\ \mathrm{kJ \cdot mol^{-1}}\)，求标准平衡常数。
+\end{enumerate}
+
+解：
+
+\[
+K^\ominus = \exp\left(-\frac{\Delta_r G_m^\ominus}{RT}\right) = \exp\left(\frac{4730}{8.314 \times 298}\right) \approx 6.74
+\]
+
+\begin{enumerate}
+\def\labelenumi{\arabic{enumi}.}
+\setcounter{enumi}{1}
+\tightlist
+\item
+  一级反应的速率方程和半衰期：
+\end{enumerate}
+
+\begin{align*}
+-\frac{dc_A}{dt} &= k c_A, \\
+\ln\frac{c_{A,0}}{c_A} &= kt, \\
+t_{1/2} &= \frac{\ln 2}{k}.
+\end{align*}
+
+\begin{enumerate}
+\def\labelenumi{\arabic{enumi}.}
+\setcounter{enumi}{2}
+\tightlist
+\item
+  阿伦尼乌斯公式 \(k = A e^{-E_a/RT}\)。已知 \(T_1 = 300\ \mathrm{K}\)
+  时 \(k_1\)，\(T_2 = 310\ \mathrm{K}\) 时 \(k_2 = 2k_1\)，则
+  \(E_a = \dfrac{RT_1T_2\ln 2}{T_2 - T_1} \approx 53.6\ \mathrm{kJ \cdot mol^{-1}}\)。
+\end{enumerate}
+
+\end{document}

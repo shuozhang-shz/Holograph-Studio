@@ -1,0 +1,470 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>formulanet 阶段展示</title>
+<style>
+:root{
+  color-scheme:light;
+  --bg:#f6f5f1; --surface:#fcfcfb; --sunk:#efeee9; --text:#17171a; --text-2:#52514e; --muted:#8a8984;
+  --border:#e2e0d9; --s1:#2a78d6; --s2:#eb6834; --s3:#1baf7a; --good:#0f8a4a; --bad:#c8402f;
+  --paper-shadow:0 1px 2px rgba(0,0,0,.06),0 4px 14px rgba(0,0,0,.06);
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    color-scheme:dark;
+    --bg:#121211; --surface:#1a1a19; --sunk:#232321; --text:#f0efec; --text-2:#c3c2b7; --muted:#8f8e86;
+    --border:#33322f; --s1:#3987e5; --s2:#d95926; --s3:#199e70; --good:#3fbf7a; --bad:#e66767;
+    --paper-shadow:0 1px 2px rgba(0,0,0,.4),0 4px 14px rgba(0,0,0,.35);
+  }
+}
+:root[data-theme="dark"]{
+  color-scheme:dark;
+  --bg:#121211; --surface:#1a1a19; --sunk:#232321; --text:#f0efec; --text-2:#c3c2b7; --muted:#8f8e86;
+  --border:#33322f; --s1:#3987e5; --s2:#d95926; --s3:#199e70; --good:#3fbf7a; --bad:#e66767;
+  --paper-shadow:0 1px 2px rgba(0,0,0,.4),0 4px 14px rgba(0,0,0,.35);
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);
+  font:15px/1.65 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Noto Sans CJK SC","Microsoft YaHei",sans-serif}
+.wrap{max-width:1120px;margin:0 auto;padding:0 16px}
+header.hero{padding:56px 0 28px}
+.eyebrow{font-size:13px;letter-spacing:.08em;color:var(--muted)}
+h1{font-size:34px;line-height:1.25;margin:8px 0 12px;font-weight:650;text-wrap:balance}
+h2{font-size:22px;margin:0 0 6px;font-weight:650}
+h3{font-size:15px;margin:0 0 6px;font-weight:600}
+.lede{color:var(--text-2);max-width:760px;margin:0}
+section{padding:40px 0;border-top:1px solid var(--border)}
+.sec-lede{color:var(--text-2);max-width:780px;margin:0 0 20px}
+.kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:28px}
+.kpi{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:16px 18px}
+.kpi .lab{font-size:13px;color:var(--text-2)}
+.kpi .val{font-size:28px;font-weight:650;margin:4px 0 2px;font-variant-numeric:tabular-nums}
+.kpi .val .from{color:var(--muted);font-weight:500;font-size:20px}
+.kpi .note{font-size:12.5px;color:var(--muted)}
+.paper{background:#fbfaf6;border-radius:4px;box-shadow:var(--paper-shadow);display:block;width:100%;height:auto;cursor:zoom-in}
+.grid5{display:grid;grid-template-columns:repeat(5,1fr);gap:16px}
+.grid2{display:grid;grid-template-columns:repeat(2,1fr);gap:28px 24px}
+.card .cap{font-size:12.5px;color:var(--text-2);margin-top:8px;display:flex;justify-content:space-between;gap:6px}
+.card .cap b{color:var(--text);font-weight:600}
+.seg{display:inline-flex;background:var(--sunk);border-radius:9px;padding:3px;gap:2px;flex-wrap:wrap}
+.seg button{border:0;background:transparent;color:var(--text-2);font:inherit;font-size:13.5px;padding:6px 12px;border-radius:7px;cursor:pointer}
+.seg button[aria-pressed="true"]{background:var(--surface);color:var(--text);box-shadow:0 1px 2px rgba(0,0,0,.12)}
+.controls{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-bottom:16px}
+.cmp{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:24px;align-items:start}
+.explain{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:16px;font-size:14px;color:var(--text-2)}
+.explain dt{color:var(--text);font-weight:600;margin-top:10px}
+.explain dt:first-child{margin-top:0}
+.explain dd{margin:2px 0 0}
+.doc-col .real{width:62%}
+.doc-col .tag{font-size:12px;color:var(--muted);margin:10px 0 6px}
+.linkbtn{border:0;background:none;color:var(--s1);font:inherit;font-size:12.5px;cursor:pointer;padding:0}
+/* quiz */
+.score{font-variant-numeric:tabular-nums;font-size:14px;color:var(--text-2)}
+.score b{color:var(--text);font-size:18px}
+.q{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:14px 16px;margin-bottom:12px}
+.q .qh{display:flex;justify-content:space-between;gap:8px;font-size:13px;color:var(--text-2);margin-bottom:10px}
+.opt{display:flex;align-items:center;gap:12px;padding:8px 10px;border:1px solid var(--border);border-radius:8px;margin-bottom:8px;cursor:pointer;background:var(--bg)}
+.opt:hover{border-color:var(--muted)}
+.opt .k{flex:0 0 26px;height:26px;border-radius:50%;display:grid;place-items:center;font-size:13px;font-weight:600;background:var(--sunk);color:var(--text-2)}
+.opt .line{flex:1;min-width:0;overflow-x:auto}
+.opt img{display:block;height:auto;max-width:none;background:#fbfaf6;border-radius:3px}
+.opt .verdict{flex:0 0 auto;font-size:13px;font-weight:600;min-width:64px;text-align:right}
+.q.done .opt{cursor:default}
+.q.done .opt.real{border-color:var(--good)}
+.q.done .opt.real .verdict{color:var(--good)}
+.q.done .opt.fake .verdict{color:var(--text-2)}
+.q.done .opt.picked.fake{border-color:var(--bad)}
+.q .old{display:none;margin-top:6px;font-size:12.5px;color:var(--muted)}
+.q.done .old{display:block}
+.q .old img{display:block;margin-top:6px;max-width:none;background:#fbfaf6;border-radius:3px}
+/* kit */
+.kit{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.panel{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:14px 16px}
+.panel .sub{font-size:12.5px;color:var(--muted);margin:-2px 0 10px}
+.panel img{display:block;max-width:100%;height:auto;background:#fff;border-radius:4px;image-rendering:auto}
+.panel.wide{grid-column:1/-1}
+.var{display:flex;gap:10px}
+.var .labs{display:grid;grid-template-rows:repeat(6,1fr);font-size:13px;color:var(--text-2);width:22px;text-align:center}
+.var .labs span{display:grid;place-items:center}
+/* charts */
+.charts{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.chart{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:14px 16px 10px}
+.chart .sub{font-size:12.5px;color:var(--muted);margin:-2px 0 6px}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12.5px;color:var(--text-2);margin:4px 0 2px}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:5px;vertical-align:-1px}
+.legend i.ln{width:14px;height:2px;border-radius:1px;vertical-align:3px}
+svg.c{width:100%;height:auto;display:block;overflow:visible}
+svg.c text{fill:var(--text-2);font-size:11px}
+svg.c .grid{stroke:var(--border);stroke-width:1}
+svg.c .axis{stroke:var(--muted);stroke-width:1}
+#tip{position:fixed;pointer-events:none;background:var(--text);color:var(--bg);font-size:12px;padding:6px 8px;border-radius:6px;
+  opacity:0;transition:opacity .08s;z-index:20;white-space:nowrap;font-variant-numeric:tabular-nums}
+.lim li{margin-bottom:6px;color:var(--text-2)}
+.lim li b{color:var(--text)}
+footer{padding:28px 0 48px;color:var(--muted);font-size:12.5px;border-top:1px solid var(--border)}
+#lb{position:fixed;inset:0;background:rgba(10,10,10,.82);display:none;z-index:30;overflow:auto;cursor:zoom-out;padding:24px}
+#lb img{display:block;margin:0 auto;max-width:min(1200px,100%);height:auto;background:#fbfaf6}
+#lb .lbcap{color:#ddd;text-align:center;font-size:13px;margin:10px 0 0}
+@media (max-width:860px){
+  .grid5{grid-template-columns:repeat(2,1fr)}
+  .grid2{grid-template-columns:1fr}
+  .cmp,.kit,.charts{grid-template-columns:1fr}
+  .kpis{grid-template-columns:1fr}
+  h1{font-size:27px}
+}
+</style>
+</head>
+<body>
+<div id="tip"></div>
+<div id="lb" role="dialog" aria-label="放大查看"><img alt=""><div class="lbcap"></div></div>
+
+<div class="wrap">
+<header class="hero">
+  <div class="eyebrow">FORMULANET · P2 v2 · 2026-11-23</div>
+  <h1>只给一个人的少量样本，生成整页汉字、数字和公式，看起来像同一个人写的</h1>
+  <p class="lede">下面所有"用户"都是 CASIA 比赛集里的 60 位书写者，任何模型都没见过他们。每人只提供 15 个单字，加两页自然书写（从中拿到十几个数字和排版习惯）。他们的其余页面留作对照的"真迹"。</p>
+  <div class="kpis" id="kpis"></div>
+</header>
+
+<section id="s-gallery">
+  <h2>同一张试卷，十个人来写</h2>
+  <p class="sec-lede">内容完全相同（A32 概率题答卷），字形、大小比例、字距和倾斜都来自各自的样本。点图片放大。</p>
+  <div class="grid5" id="gallery"></div>
+</section>
+
+<section id="s-compare">
+  <h2>旧做法和新做法</h2>
+  <p class="sec-lede">同一位用户、同一份内容，切换三种生成方式。旧做法里数字和字母来自公共库，所以汉字和数字像两个人写的。</p>
+  <div class="controls">
+    <div class="seg" id="cmp-user"></div>
+    <div class="seg" id="cmp-mode"></div>
+  </div>
+  <div class="cmp">
+    <img class="paper" id="cmp-img" alt="">
+    <dl class="explain" id="cmp-explain"></dl>
+  </div>
+</section>
+
+<section id="s-scenes">
+  <h2>各种有手写公式的场景</h2>
+  <p class="sec-lede">作业、试卷、课堂笔记、理化推导、几何证明、答题卡：行内公式和单独成行的公式与汉字混排。公式按 TeX 规则排版，再换成这个人的字形：数字用他自己写的，字母按他的笔迹风格生成，大小和基线跟着他的数字走。点图放大。</p>
+  <div class="controls"><div class="seg" id="scene-tabs"></div></div>
+  <div class="grid2" id="scenes"></div>
+</section>
+
+<section id="s-docs">
+  <h2>不带公式的日常内容</h2>
+  <p class="sec-lede">记账表格、日记、物理题和英文证明（只有简单的行内算式）。每列下方是这个人自己写的一页真迹（内容不同），用来对照字迹。</p>
+  <div class="controls"><div class="seg" id="doc-tabs"></div></div>
+  <div class="grid2" id="docs"></div>
+</section>
+
+<section id="s-quiz">
+  <h2>猜猜哪一行是真迹</h2>
+  <p class="sec-lede">每题两行字，内容相同：一行是这个人在留出页面上的真迹（从没给过模型），另一行是只用他的样本生成的。两行用同一支"笔"、同样的比例画出来，只有字形和排版不同。选你觉得是真迹的那行。</p>
+  <div class="controls"><span class="score" id="score"></span><button class="linkbtn" id="quiz-reset">重新打乱</button></div>
+  <div id="quiz"></div>
+</section>
+
+<section id="s-kit">
+  <h2>用户需要提供什么，模型生成了什么</h2>
+  <p class="sec-lede">左边是用户给的，右边是生成的。同一个字每次生成都不一样，就像人写字一样，不会整页复制粘贴。</p>
+  <div class="controls"><div class="seg" id="kit-user"></div></div>
+  <div class="kit" id="kit"></div>
+</section>
+
+<section id="s-style">
+  <h2>排版习惯也带过去了</h2>
+  <p class="sec-lede">每个点是一位用户：横轴是他在留出真迹里的实际值，纵轴是生成页面上测到的值。越靠近对角线，说明越像他本人的习惯。旧做法对所有人用同一套排版参数。</p>
+  <div class="charts" id="style-charts"></div>
+</section>
+
+<section id="s-research">
+  <h2>这套做法背后的几个实验结论</h2>
+  <p class="sec-lede">这些结论决定了"让用户提供什么"和"哪些可以靠模型补"。</p>
+  <div class="charts" id="research"></div>
+</section>
+
+<section id="s-lim">
+  <h2>还不够好的地方</h2>
+  <ul class="lim">
+    <li><b>数字的大小和倾斜还带不过去。</b>两页自然书写里只有约 12 个数字，太少，估出来的值噪声大，只能往人群平均值收缩。</li>
+    <li><b>运算符还是公共库的。</b>实验已经证明用户单独写的运算符能代表他自然书写里的样子（和数字一样），页面生成器也已支持；但这 60 位模拟用户没写过运算符，要等你本人填字形表才能用上。</li>
+    <li><b>公式识别器偏向西方书写者。</b>生成的公式整体识别率 36.5%，低于 MathWriting 真人的 50.3%；但中国书写者亲手写的字母和数字只有 32.5%，所以差距来自识别器，不是生成质量。</li>
+    <li><b>自动判别器的绝对分数不可靠。</b>它会被字号和倾斜"骗"到，所以排版指标改为直接和本人真迹比较。最终要靠人工盲测（盲测工具已经做好）。</li>
+    <li><b>60 位用户都来自同一个数据集。</b>他们写的是同一套新闻文本，用的同一种设备。</li>
+  </ul>
+</section>
+
+<footer>CASIA 数据仅限研究使用，这个页面只在本机打开，不要外传。生成：p2/demo.py，页面：p2/demo_html.py。</footer>
+</div>
+
+<script>
+/*DATA*/
+const MODES = {p1v3:"旧做法", p2_nostyle:"换成本人数字", p2:"再加排版习惯"};
+const MODE_EXPLAIN = {
+  p1v3:[["汉字","SDT 按用户 15 个单字生成"],["数字、字母、符号","公共手写库（MathWriting）"],["排版","固定参数 + 随机倾斜，对谁都一样"]],
+  p2_nostyle:[["汉字","SDT 按用户 15 个单字生成"],["数字","用户自己写过的数字；没写过的用 SDT 英文模型按他的数字风格生成"],["字母","SDT 英文模型，风格来自用户的数字"],["排版","仍是固定参数"]],
+  p2:[["字形","同左一档"],["排版","从用户的两页自然书写估出：数字相对汉字的高度、数字基线偏移、汉字后和数字后的字距、倾斜"],["运算符","公共库的字形，倾斜调成用户的数字倾斜"]],
+};
+const $ = s => document.querySelector(s);
+const el = (t, a={}, ...k) => { const e = document.createElement(t); for (const [x,y] of Object.entries(a)) { if (x==="class") e.className=y; else if (x.startsWith("on")) e[x]=y; else e.setAttribute(x,y); } for (const c of k) e.append(c); return e; };
+const src = f => IMG[f];
+const fmt = (v,d=2) => Number(v).toFixed(d);
+
+// lightbox
+const lb = $("#lb");
+function zoom(f, cap){ lb.querySelector("img").src = src(f); lb.querySelector(".lbcap").textContent = cap||""; lb.style.display="block"; }
+lb.onclick = () => lb.style.display = "none";
+document.addEventListener("keydown", e => { if (e.key === "Escape") lb.style.display = "none"; });
+function paper(r, cap){ const i = el("img",{class:"paper",src:src(r.f),alt:cap||"",loading:"lazy",width:r.w,height:r.h}); i.onclick=()=>zoom(r.f,cap); return i; }
+
+// tooltip
+const tip = $("#tip");
+function showTip(e, html){ tip.innerHTML = html; tip.style.opacity = 1; const x = Math.min(e.clientX + 12, innerWidth - tip.offsetWidth - 8); tip.style.left = x + "px"; tip.style.top = (e.clientY + 14) + "px"; }
+function hideTip(){ tip.style.opacity = 0; }
+
+function seg(container, items, cur, on){
+  const c = $(container); c.innerHTML = "";
+  const btns = items.map(([k, lab]) => { const b = el("button",{type:"button","aria-pressed":String(k===cur)}, lab); b.onclick = () => { btns.forEach(x=>x.setAttribute("aria-pressed","false")); b.setAttribute("aria-pressed","true"); on(k); }; c.append(b); return b; });
+}
+
+// KPIs
+const M = DATA.metrics;
+[["汉字和数字“像两个人写的”的程度", `<span class="from">${fmt(M.auc.p1v3[0])} → </span>${fmt(M.auc.p2[0])}`, "判别器 AUC，0.5 = 和真人页面分不出"],
+ ["生成页和本人真迹的匹配排名", `<span class="from">${fmt(M.rank.p1v3)} → </span>${fmt(M.rank.p2)}`, "60 人中排第几（比例），0 最好，0.5 等于随机"],
+ ["数字可读率（独立识别器）", `${(M.leg.p2.digit*100).toFixed(1)}%<span class="from"> · 真人 90.7%</span>`, "和真人手写一样好认；同一个数字每次写法都不同"]]
+.forEach(([lab,val,note]) => $("#kpis").append(el("div",{class:"kpi"}, el("div",{class:"lab"},lab), (()=>{const v=el("div",{class:"val"}); v.innerHTML=val; return v;})(), el("div",{class:"note"},note))));
+
+// gallery
+const U = DATA.users;
+Object.keys(DATA.a32).forEach(w => {
+  const r = DATA.a32[w].p2, u = U[w];
+  const cap = el("div",{class:"cap"}); cap.innerHTML = `<b>${w}</b><span>倾斜 ${fmt(u.slant_cjk,1)}° · 字距 ${fmt(u.gap_cjk)}</span>`;
+  $("#gallery").append(el("div",{class:"card"}, paper(r, `${w} · A32 答卷`), cap));
+});
+
+// compare
+let cmpU = "C010", cmpM = "p2";
+const cmpUsers = Object.keys(DATA.a32).filter(w => DATA.a32[w].p1v3);
+function drawCmp(){
+  const r = DATA.a32[cmpU][cmpM], i = $("#cmp-img");
+  i.src = src(r.f); i.width = r.w; i.height = r.h; i.alt = `${cmpU} ${MODES[cmpM]}`; i.onclick = () => zoom(r.f, `${cmpU} · ${MODES[cmpM]}`);
+  const dl = $("#cmp-explain"); dl.innerHTML = "";
+  MODE_EXPLAIN[cmpM].forEach(([t,d]) => { dl.append(el("dt",{},t), el("dd",{},d)); });
+}
+seg("#cmp-user", cmpUsers.map(w=>[w,w]), cmpU, k=>{cmpU=k; drawCmp();});
+seg("#cmp-mode", Object.entries(MODES), cmpM, k=>{cmpM=k; drawCmp();});
+drawCmp();
+
+// scenes with formulas
+function drawScene(name){
+  const box = $("#scenes"); box.innerHTML = "";
+  const sc = DATA.scenes[name];
+  Object.entries(sc.pages).forEach(([w, m]) => {
+    const col = el("div",{class:"doc-col card"});
+    let cur = "p2";
+    const holder = el("div"); const set = () => { holder.innerHTML=""; holder.append(paper(m[cur], `${w} · ${sc.title} · ${MODES[cur]}`)); };
+    set();
+    const cap = el("div",{class:"cap"}); cap.innerHTML = `<b>${w}</b>`;
+    if (m.p1v3) { const b = el("button",{class:"linkbtn",type:"button"},"看旧做法"); b.onclick=()=>{cur = cur==="p2"?"p1v3":"p2"; b.textContent = cur==="p2"?"看旧做法":"看新做法"; set();}; cap.append(b); }
+    col.append(holder, cap); box.append(col);
+  });
+}
+if (Object.keys(DATA.scenes).length) {
+  const first = Object.keys(DATA.scenes)[0];
+  seg("#scene-tabs", Object.entries(DATA.scenes).map(([k,v])=>[k, v.title.split("：")[0]]), first, drawScene);
+  drawScene(first);
+} else { $("#s-scenes").style.display = "none"; }
+
+// docs
+const DOCN = {physics:"物理题", bill:"记账表格", proof:"英文证明", diary:"日记"};
+function drawDocs(name){
+  const box = $("#docs"); box.innerHTML = "";
+  Object.entries(DATA.docs[name]).forEach(([w, m]) => {
+    const col = el("div",{class:"doc-col card"});
+    let cur = "p2";
+    const holder = el("div"); const set = () => { holder.innerHTML=""; holder.append(paper(m[cur], `${w} · ${DOCN[name]} · ${MODES[cur]}`)); };
+    set();
+    const cap = el("div",{class:"cap"}); cap.innerHTML = `<b>${w}</b>`;
+    if (m.p1v3) { const b = el("button",{class:"linkbtn",type:"button"},"看旧做法"); b.onclick=()=>{cur = cur==="p2"?"p1v3":"p2"; b.textContent = cur==="p2"?"看旧做法":"看新做法"; set();}; cap.append(b); }
+    col.append(holder, cap);
+    if (DATA.real_page[w]) col.append(el("div",{class:"tag"},"本人真迹（另一页，内容不同）"), (()=>{const p = paper(DATA.real_page[w], `${w} · 真迹`); p.classList.add("real"); return p;})());
+    box.append(col);
+  });
+}
+seg("#doc-tabs", Object.keys(DATA.docs).map(k=>[k,DOCN[k]]), "physics", drawDocs);
+drawDocs("physics");
+
+// quiz
+let right = 0, answered = 0;
+function drawQuiz(){
+  right = answered = 0; const box = $("#quiz"); box.innerHTML = "";
+  const ws = Object.keys(DATA.quiz).sort(() => Math.random() - .5);
+  const total = ws.length;
+  const upd = () => $("#score").innerHTML = answered < total ? `已答 <b>${answered}</b> / ${total}，答对 <b>${right}</b>` : `全部答完：答对 <b>${right}</b> / ${total}（瞎猜的期望是 ${total/2}）`;
+  upd();
+  ws.forEach((w, n) => {
+    const q = DATA.quiz[w], realFirst = Math.random() < .5;
+    const order = realFirst ? ["real","p2"] : ["p2","real"];
+    const qd = el("div",{class:"q"});
+    const hd = el("div",{class:"qh"}); hd.innerHTML = `<span>第 ${n+1} 题 · 内容：${q.text}</span><span class="who"></span>`;
+    qd.append(hd);
+    order.forEach((k, i) => {
+      const r = q[k];
+      const o = el("div",{class:"opt " + (k==="real"?"real":"fake"), role:"button", tabindex:"0"},
+        el("span",{class:"k"}, "AB"[i]), el("div",{class:"line"}, el("img",{src:src(r.f),width:r.w,height:r.h,alt:`选项 ${"AB"[i]}`})), el("span",{class:"verdict"}));
+      const pick = () => {
+        if (qd.classList.contains("done")) return;
+        qd.classList.add("done"); o.classList.add("picked"); answered++; if (k==="real") right++;
+        qd.querySelectorAll(".opt").forEach(x => x.querySelector(".verdict").textContent = x.classList.contains("real") ? "✓ 真迹" : "生成的");
+        hd.querySelector(".who").textContent = `${w}${k==="real" ? " · 猜对了" : " · 猜错了"}`;
+        upd();
+      };
+      o.onclick = pick; o.onkeydown = e => { if (e.key==="Enter"||e.key===" ") { e.preventDefault(); pick(); } };
+      qd.append(o);
+    });
+    const old = el("div",{class:"old"}, "同一句话用旧做法生成（数字来自公共库）：", el("img",{src:src(q.p1v3.f),width:q.p1v3.w,height:q.p1v3.h,alt:"旧做法"}));
+    qd.append(old);
+    box.append(qd);
+  });
+}
+$("#quiz-reset").onclick = drawQuiz;
+drawQuiz();
+
+// kit
+const VAR = ["数","的","2","5","a","x"];
+function drawKit(w){
+  const s = DATA.sheets[w], box = $("#kit"); box.innerHTML = "";
+  const panel = (title, sub, f, wide) => { const p = el("div",{class:"panel"+(wide?" wide":"")}, el("h3",{},title), el("div",{class:"sub"},sub)); if (f) p.append(el("img",{src:src(f),alt:title})); else p.append(el("div",{class:"sub"},"（这位用户的两页里没有可用的数字）")); return p; };
+  box.append(panel("用户给的：15 个单字", "生成全部汉字的风格依据", s.kit_zh, true));
+  box.append(panel("用户给的：自然书写里的数字", `从两页自然书写里自动切出，共 ${s.n} 个`, s.kit_dg));
+  box.append(panel("生成的：字母和数字", "SDT 英文模型，以上面这些数字为风格，每个字符取一个", s.gen_en));
+  const v = el("div",{class:"panel wide"}, el("h3",{},"生成的：同一个字写五次"), el("div",{class:"sub"},"每行一个字符，五个变体各不相同"));
+  const labs = el("div",{class:"labs"}); VAR.forEach(c => labs.append(el("span",{},c)));
+  v.append(el("div",{class:"var"}, labs, el("img",{src:src(s.var),alt:"变体",style:"max-width:360px"})));
+  box.append(v);
+}
+const kitUsers = Object.keys(DATA.sheets);
+seg("#kit-user", kitUsers.map(w=>[w,w]), "C010", drawKit);
+drawKit("C010");
+
+// ------------------------------------------------ charts
+const NS = "http://www.w3.org/2000/svg";
+const sv = (t, a={}) => { const e = document.createElementNS(NS, t); for (const [k,v] of Object.entries(a)) e.setAttribute(k, v); return e; };
+function frame(title, sub, legend){
+  const c = el("div",{class:"chart"}, el("h3",{},title), el("div",{class:"sub"},sub));
+  if (legend) { const lg = el("div",{class:"legend"}); legend.forEach(([lab,col,line]) => { const s = el("span"); s.innerHTML = `<i class="${line?"ln":""}" style="background:${col}"></i>${lab}`; lg.append(s); }); c.append(lg); }
+  return c;
+}
+function axes(svg, W, H, P, xs, ys, xt, yt, xlab, ylab, xf=v=>v, yf=v=>v){
+  yt.forEach(v => { svg.append(sv("line",{class:"grid",x1:P.l,x2:W-P.r,y1:ys(v),y2:ys(v)})); const t = sv("text",{x:P.l-6,y:ys(v)+4,"text-anchor":"end"}); t.textContent = yf(v); svg.append(t); });
+  xt.forEach(v => { const t = sv("text",{x:xs(v),y:H-P.b+16,"text-anchor":"middle"}); t.textContent = xf(v); svg.append(t); });
+  svg.append(sv("line",{class:"axis",x1:P.l,x2:W-P.r,y1:H-P.b,y2:H-P.b}));
+  const xl = sv("text",{x:(P.l+W-P.r)/2,y:H-4,"text-anchor":"middle"}); xl.textContent = xlab; svg.append(xl);
+  const yl = sv("text",{x:12,y:P.t-8}); yl.textContent = ylab; svg.append(yl);
+}
+const lin = (d0,d1,r0,r1) => v => r0 + (v-d0)/(d1-d0)*(r1-r0);
+const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+function corr(p){ const n=p.length, mx=p.reduce((a,q)=>a+q[0],0)/n, my=p.reduce((a,q)=>a+q[1],0)/n; let sxy=0,sx=0,sy=0; p.forEach(([x,y])=>{sxy+=(x-mx)*(y-my);sx+=(x-mx)**2;sy+=(y-my)**2;}); return sxy/Math.sqrt(sx*sy); }
+
+function scatter(host, f, label){
+  const S = DATA.scatter[f];
+  const all = [...S.p1v3, ...S.p2].flatMap(p => [p[1], p[2]]);
+  let lo = Math.min(...all), hi = Math.max(...all); const pad = (hi-lo)*.06; lo -= pad; hi += pad;
+  const rs = {p1v3: corr(S.p1v3.map(p=>[p[2],p[1]])), p2: corr(S.p2.map(p=>[p[2],p[1]]))};
+  const mae = m => S[m].reduce((a,p)=>a+Math.abs(p[1]-p[2]),0)/S[m].length;
+  const c = frame(label, `相关 r：旧 ${fmt(rs.p1v3)} → 新 ${fmt(rs.p2)}；平均误差：旧 ${fmt(mae("p1v3"))} → 新 ${fmt(mae("p2"))}`,
+    [["旧做法", "var(--s2)"], ["新做法（P2）", "var(--s1)"], ["对角线 = 和本人一样", "var(--muted)", true]]);
+  const W = 480, H = 330, P = {l:44,r:12,t:22,b:38};
+  const svg = sv("svg",{class:"c",viewBox:`0 0 ${W} ${H}`,role:"img","aria-label":label});
+  const xs = lin(lo,hi,P.l,W-P.r), ys = lin(lo,hi,H-P.b,P.t);
+  const step = f==="slant_cjk" ? 2 : .05, d = f==="slant_cjk"?0:2;
+  const ticks = []; for (let v = Math.ceil(lo/step)*step; v <= hi; v += step) ticks.push(+v.toFixed(3));
+  axes(svg, W, H, P, xs, ys, ticks, ticks, "本人真迹里的值", "生成页面上的值", v=>fmt(v,d), v=>fmt(v,d));
+  svg.append(sv("line",{x1:xs(lo),y1:ys(lo),x2:xs(hi),y2:ys(hi),stroke:"var(--muted)","stroke-dasharray":"4 4","stroke-width":1}));
+  [["p1v3","var(--s2)","旧做法"],["p2","var(--s1)","新做法"]].forEach(([m,col,name]) => S[m].forEach(([w,y,x]) => {
+    const g = sv("g");
+    g.append(sv("circle",{cx:xs(x),cy:ys(y),r:4.5,fill:col,stroke:"var(--surface)","stroke-width":1.5,"fill-opacity":.9}));
+    const hit = sv("circle",{cx:xs(x),cy:ys(y),r:10,fill:"transparent"});
+    hit.addEventListener("mousemove", e => showTip(e, `${w} · ${name}<br>真迹 ${fmt(x,d)} · 生成 ${fmt(y,d)}`)); hit.addEventListener("mouseleave", hideTip);
+    g.append(hit); svg.append(g);
+  }));
+  c.append(svg); host.append(c);
+}
+Object.entries(DATA.feats).forEach(([f,lab]) => scatter($("#style-charts"), f, lab));
+
+function lineChart(host, title, sub, rows, series, xlab, ylab, ydom, yticks, xticks){
+  const c = frame(title, sub, series.map(s => [s.name, s.color, true]));
+  const W = 480, H = 280, P = {l:44,r:14,t:22,b:38};
+  const svg = sv("svg",{class:"c",viewBox:`0 0 ${W} ${H}`,role:"img","aria-label":title});
+  const xv = rows.map(r=>r[0]); const xs = lin(Math.min(...xv), Math.max(...xv), P.l+6, W-P.r-6), ys = lin(ydom[0], ydom[1], H-P.b, P.t);
+  axes(svg, W, H, P, xs, ys, xticks||xv, yticks, xlab, ylab, v=>v, v=>fmt(v,2));
+  series.forEach(s => {
+    const pts = rows.map(r => [xs(r[0]), ys(r[s.i])]);
+    svg.append(sv("polyline",{points:pts.map(p=>p.join(",")).join(" "),fill:"none",stroke:s.color,"stroke-width":2,"stroke-linejoin":"round"}));
+    rows.forEach((r,j) => { const [x,y] = pts[j];
+      svg.append(sv("circle",{cx:x,cy:y,r:4,fill:s.color,stroke:"var(--surface)","stroke-width":2}));
+      const hit = sv("circle",{cx:x,cy:y,r:11,fill:"transparent"}); hit.addEventListener("mousemove", e=>showTip(e, `${s.name}<br>${xlab} ${r[0]} · ${fmt(r[s.i],3)}`)); hit.addEventListener("mouseleave", hideTip); svg.append(hit); });
+  });
+  c.append(svg); host.append(c);
+}
+function groupBars(host, title, sub, rows, series, ylab, wide){
+  const c = frame(title, sub, series.map(s => [s.name, s.color]));
+  if (wide) c.style.gridColumn = "1/-1";
+  const W = wide ? 960 : 480, H = 280, P = {l:40,r:10,t:22,b:38};
+  const svg = sv("svg",{class:"c",viewBox:`0 0 ${W} ${H}`,role:"img","aria-label":title});
+  const ys = lin(0, 1, H-P.b, P.t), band = (W-P.l-P.r)/rows.length, bw = Math.min(16, band/(series.length+1.6));
+  axes(svg, W, H, P, v=>0, ys, [], [0,.25,.5,.75,1], "", ylab, v=>v, v=>fmt(v,2));
+  rows.forEach((r, i) => {
+    const cx = P.l + band*(i+.5);
+    const t = sv("text",{x:cx,y:H-P.b+16,"text-anchor":"middle"}); t.textContent = r[0]; svg.append(t);
+    series.forEach((s, j) => {
+      const x = cx + (j - (series.length-1)/2)*(bw+2) - bw/2, y = ys(r[s.i]), h = H-P.b-y;
+      svg.append(sv("path",{d:`M${x},${H-P.b} V${y+3} q0,-3 3,-3 h${bw-6} q3,0 3,3 V${H-P.b} Z`,fill:s.color}));
+      const hit = sv("rect",{x:x-3,y:P.t,width:bw+6,height:H-P.b-P.t,fill:"transparent"}); hit.addEventListener("mousemove", e=>showTip(e, `${r[0]} · ${s.name}<br>${ylab} ${fmt(r[s.i])}${r[5] ? ` · ${r[5]} 条` : ""}`)); hit.addEventListener("mouseleave", hideTip); svg.append(hit);
+    });
+  });
+  c.append(svg); host.append(c);
+}
+function aucChart(host){
+  const A = DATA.metrics.auc;
+  const rows = [["p1v3","旧做法","var(--s2)"],["p2_nostyle","换成本人数字","var(--s3)"],["p2","再加排版习惯","var(--s1)"],["mismatch","参照：真汉字 + 别人的真数字","var(--muted)"]];
+  const c = frame("整页统一感（判别器）", "AUC：判别器把真人页面和这一种页面分开的能力。0.5 = 分不开，越高越像两个人写的。横线是 95% 置信区间。");
+  const W = 480, H = 230, P = {l:178,r:16,t:16,b:38};
+  const svg = sv("svg",{class:"c",viewBox:`0 0 ${W} ${H}`,role:"img","aria-label":"判别器 AUC"});
+  const xs = lin(.25, 1, P.l, W-P.r), rh = (H-P.t-P.b)/rows.length;
+  [.25,.5,.75,1].forEach(v => { svg.append(sv("line",{class:"grid",x1:xs(v),x2:xs(v),y1:P.t,y2:H-P.b})); const t = sv("text",{x:xs(v),y:H-P.b+16,"text-anchor":"middle"}); t.textContent = v; svg.append(t); });
+  svg.append(sv("line",{x1:xs(.5),x2:xs(.5),y1:P.t-4,y2:H-P.b,stroke:"var(--text-2)","stroke-dasharray":"3 3"}));
+  const rl = sv("text",{x:xs(.5)+4,y:P.t+2}); rl.textContent = "真人水平"; svg.append(rl);
+  rows.forEach(([k,lab,col], i) => {
+    const y = P.t + rh*(i+.5), [v,a,b] = A[k];
+    const t = sv("text",{x:P.l-10,y:y+4,"text-anchor":"end"}); t.textContent = lab; svg.append(t);
+    svg.append(sv("line",{x1:xs(a),x2:xs(b),y1:y,y2:y,stroke:col,"stroke-width":2,"stroke-linecap":"round"}));
+    svg.append(sv("circle",{cx:xs(v),cy:y,r:5.5,fill:col,stroke:"var(--surface)","stroke-width":2}));
+    const hit = sv("rect",{x:P.l,y:y-rh/2,width:W-P.l-P.r,height:rh,fill:"transparent"}); hit.addEventListener("mousemove", e=>showTip(e, `${lab}<br>AUC ${fmt(v)} [${fmt(a)}, ${fmt(b)}]`)); hit.addEventListener("mouseleave", hideTip); svg.append(hit);
+  });
+  const xl = sv("text",{x:(P.l+W-P.r)/2,y:H-4,"text-anchor":"middle"}); xl.textContent = "AUC（真人页面 vs 这种页面）"; svg.append(xl);
+  c.append(svg); host.append(c);
+}
+function typeChart(host){
+  const F = DATA.ftypes; if (!F.by_type) return;
+  const NAMES = {fraction:"分数", scripts:"上下标", root:"根号", big_operator:"求和积分极限", matrix:"矩阵", greek:"希腊字母", relation:"不等号约等", arrow:"箭头", flat:"无二维结构"};
+  const rows = Object.entries(F.by_type).filter(([k])=>NAMES[k]).map(([k,v]) => [NAMES[k]+"", v.real[0], v.p1[0], v.p2[0], v.casia_real[0], v.n]);
+  groupBars(host, "公式可读率，按公式类型", `MathWriting 测试集 ${F.n} 条公式，P0 的公式识别器读，ExpRate = 整条全对的比例。中国书写者亲手写的字母数字作对照：识别器偏向西方书写者，所以新做法要和这一栏比。`,
+    rows, [{name:"MathWriting 真人",i:1,color:"var(--muted)"},{name:"旧做法（公共字形）",i:2,color:"var(--s2)"},{name:"新做法（本人字形）",i:3,color:"var(--s1)"},{name:"中国书写者亲手写",i:4,color:"var(--s3)"}], "ExpRate", true);
+}
+const R = $("#research");
+aucChart(R);
+typeChart(R);
+groupBars(R, "B2：同一页里，汉字和数字的写法是一致的", "一个人的汉字特征和他的数字特征的相关。分开单独写时只有中等相关，同一页连着写时高得多，所以整页统一感主要来自“这一页的状态”。",
+  DATA.b2, [{name:"分开写的单字",i:1,color:"var(--s2)"},{name:"同一页里",i:2,color:"var(--s1)"}], "相关 r");
+lineChart(R, "B3：用户要写多少个字母", "预测本人字母形状的误差（越低越好）随用户提供的字母数 k 下降，10–15 个之后基本不再变好。",
+  DATA.b3, [{name:"借最像的别人的字母",i:1,color:"var(--s2)"},{name:"SDT 用本人字母生成",i:2,color:"var(--s1)"}], "k", "误差（排名）", [0,.4], [0,.1,.2,.3,.4]);
+lineChart(R, "B1：训练用的书写者数量", "用一个人的汉字去找他本人的西文字符（越低越好）。400 人之后不再提升：瓶颈在汉字里带的信息，不在数据量。",
+  DATA.b1, [{name:"检索：按汉字找本人",i:1,color:"var(--s1)"},{name:"借用：最像的别人的数字",i:2,color:"var(--s2)"}], "训练书写者数", "排名（0.5 随机）", [0,.4], [0,.1,.2,.3,.4]);
+</script>
+</body>
+</html>

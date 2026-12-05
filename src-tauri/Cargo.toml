@@ -1,0 +1,44 @@
+[package]
+name = "holograph-studio"
+version = "0.1.0"
+description = "Holograph Studio — Zero-install cross-platform desktop studio for handwritten homework synthesis"
+authors = ["Holograph Studio Contributors"]
+edition = "2021"
+rust-version = "1.77"
+
+[lib]
+name = "holograph_studio_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[features]
+# Enables embedded `frontendDist` (../frontend/dist) instead of `devUrl` (http://localhost:5173)
+custom-protocol = ["tauri/custom-protocol"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+getrandom = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true

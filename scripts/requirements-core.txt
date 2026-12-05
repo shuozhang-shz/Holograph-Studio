@@ -1,0 +1,18 @@
+# Holograph Studio — Core Bundled CPU Python Runtime Dependencies
+# Pin NumPy 2.x across Win & macOS for cross-platform .holograph-hand pickle protocol 4 compatibility.
+# Pin PyMuPDF < 2.0 to avoid pymupdf>=2.0 pulling onnxruntime + pymupdf4llm (~50-80 MB unused bloat).
+numpy>=2.0,<3.0
+scipy>=1.10
+pillow>=10
+opencv-python-headless>=4.8
+matplotlib>=3.8
+pymupdf>=1.24,<2.0
+fonttools>=4.40
+pypandoc_binary>=1.13
+tqdm>=4.66
+
+# Holograph Studio local sidecar HTTP + SSE server (pure-Python portable stack):
+fastapi>=0.115
+uvicorn>=0.32
+pydantic>=2.9
+python-multipart>=0.0.12

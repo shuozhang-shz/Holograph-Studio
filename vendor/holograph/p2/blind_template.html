@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>手写盲测</title>
+<style>
+:root{color-scheme:light;--bg:#f6f5f1;--surface:#fcfcfb;--sunk:#efeee9;--text:#17171a;--text-2:#52514e;--muted:#8a8984;--border:#e2e0d9;--acc:#2a78d6;--good:#0f8a4a;--bad:#c8402f}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#121211;--surface:#1a1a19;--sunk:#232321;--text:#f0efec;--text-2:#c3c2b7;--muted:#8f8e86;--border:#33322f;--acc:#3987e5;--good:#3fbf7a;--bad:#e66767}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#121211;--surface:#1a1a19;--sunk:#232321;--text:#f0efec;--text-2:#c3c2b7;--muted:#8f8e86;--border:#33322f;--acc:#3987e5;--good:#3fbf7a;--bad:#e66767}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.65 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Noto Sans CJK SC","Microsoft YaHei",sans-serif}
+.wrap{max-width:880px;margin:0 auto;padding:40px 16px 60px}
+h1{font-size:26px;margin:0 0 8px;font-weight:650}
+h2{font-size:19px;margin:0 0 6px;font-weight:650}
+p{color:var(--text-2);margin:0 0 12px}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:22px}
+.bar{height:4px;background:var(--sunk);border-radius:2px;overflow:hidden;margin:8px 0 18px}
+.bar i{display:block;height:100%;background:var(--acc);transition:width .2s}
+.meta{display:flex;justify-content:space-between;font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums}
+.line{background:#fbfaf6;border-radius:6px;padding:6px;overflow-x:auto;border:2px solid transparent}
+.line img{display:block;max-width:none;height:auto}
+.opt{display:flex;gap:12px;align-items:center;margin:10px 0;cursor:pointer}
+.opt .k{flex:0 0 30px;height:30px;border-radius:50%;display:grid;place-items:center;font-weight:600;background:var(--sunk);color:var(--text-2)}
+.opt:hover .line{border-color:var(--muted)}
+.btns{display:flex;gap:10px;margin-top:16px;flex-wrap:wrap}
+button{font:inherit;border:1px solid var(--border);background:var(--surface);color:var(--text);padding:9px 18px;border-radius:9px;cursor:pointer}
+button.primary{background:var(--acc);border-color:var(--acc);color:#fff}
+button:hover{filter:brightness(.97)}
+kbd{font-size:12px;border:1px solid var(--border);border-bottom-width:2px;border-radius:4px;padding:0 5px;color:var(--text-2)}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums;margin:8px 0 16px}
+th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--border);font-size:14px}
+th{color:var(--text-2);font-weight:500}
+textarea{width:100%;height:90px;font:12px/1.4 ui-monospace,Menlo,monospace;background:var(--sunk);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:8px}
+.hint{font-size:13px;color:var(--muted)}
+</style>
+</head>
+<body>
+<div class="wrap" id="app"></div>
+<script>
+/*DATA*/
+const KEY = "blind:" + DATA.version;
+let S = {stage:"intro", i:0, a1:[], a2:[], a3:[]};
+try { const v = localStorage.getItem(KEY); if (v) S = JSON.parse(v); } catch (e) {}
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
+const app = document.getElementById("app");
+const img = f => { const [w,h] = DATA.sizes[f]; return `<img src="${IMG[f]}" width="${w}" height="${h}" alt="">`; };
+const N1 = DATA.t1.length, N2 = DATA.t2.length, N3 = (DATA.t3 || []).length;
+if (!S.a3) S.a3 = [];
+let t0 = performance.now();
+
+function wilson(k, n){ if (!n) return [0,0]; const z=1.96, p=k/n, d=1+z*z/n, c=(p+z*z/(2*n))/d, h=z*Math.sqrt(p*(1-p)/n+z*z/(4*n*n))/d; return [c-h,c+h]; }
+const pct = v => Math.round(v*100) + "%";
+
+function render(){
+  save(); t0 = performance.now();
+  if (S.stage === "intro") {
+    app.innerHTML = `<h1>手写盲测</h1>
+    <p>一共${N3 ? "三" : "两"}部分，大约 ${N3 ? 20 : 15} 分钟。所有字都用同一支"笔"、同样的比例画出来，只有字形和排版不同。不用想太久，凭第一感觉选。中途关掉页面，进度会保留。</p>
+    <div class="card"><h2>第一部分：哪一行是真迹？（${N1} 题）</h2>
+    <p>每题两行内容相同的字：一行是真人写的，另一行是电脑模仿这个人生成的。选你觉得是真人写的那一行。快捷键 <kbd>A</kbd> / <kbd>B</kbd>。</p>
+    <h2 style="margin-top:14px">第二部分：同一个人写的吗？（${N2} 题）</h2>
+    <p>每题一行，汉字中间夹着数字。判断汉字和数字是不是同一个人写的。快捷键 <kbd>Y</kbd> 是 / <kbd>N</kbd> 不是。</p>
+    ${N3 ? `<h2 style="margin-top:14px">第三部分：公式是同一个人写的吗？（${N3} 题）</h2>
+    <p>每题上面一行汉字，下面一行公式。判断公式和上面的汉字是不是同一个人写的。快捷键同上。</p>` : ""}
+    <div class="btns"><button class="primary" id="go">开始</button></div></div>`;
+    document.getElementById("go").onclick = () => { S.stage = "p1"; S.i = 0; render(); };
+  } else if (S.stage === "p1") {
+    if (S.i >= N1) { S.stage = "mid"; return render(); }
+    const t = DATA.t1[S.i];
+    app.innerHTML = `<div class="meta"><span>第一部分 · 哪一行是真迹？</span><span>${S.i+1} / ${N1}</span></div>
+    <div class="bar"><i style="width:${S.i/N1*100}%"></i></div>
+    <div class="card"><div class="opt" data-k="a"><span class="k">A</span><div class="line">${img(t.a)}</div></div>
+    <div class="opt" data-k="b"><span class="k">B</span><div class="line">${img(t.b)}</div></div>
+    <p class="hint">内容：${t.text}</p></div>
+    <div class="btns">${S.i ? '<button id="back">上一题</button>' : ''}</div>`;
+    app.querySelectorAll(".opt").forEach(o => o.onclick = () => ans1(o.dataset.k));
+    const b = document.getElementById("back"); if (b) b.onclick = () => { S.i--; S.a1.pop(); render(); };
+  } else if (S.stage === "mid") {
+    app.innerHTML = `<div class="card"><h2>第一部分完成</h2><p>接下来是第二部分：每题一行，判断汉字和数字是不是同一个人写的。<kbd>Y</kbd> 是 / <kbd>N</kbd> 不是。</p>
+    <div class="btns"><button class="primary" id="go">继续</button></div></div>`;
+    document.getElementById("go").onclick = () => { S.stage = "p2"; S.i = 0; render(); };
+  } else if (S.stage === "p2") {
+    if (S.i >= N2) { S.stage = N3 ? "mid2" : "done"; S.i = 0; return render(); }
+    const t = DATA.t2[S.i];
+    app.innerHTML = `<div class="meta"><span>第二部分 · 汉字和数字是同一个人写的吗？</span><span>${S.i+1} / ${N2}</span></div>
+    <div class="bar"><i style="width:${S.i/N2*100}%"></i></div>
+    <div class="card"><div class="line">${img(t.f)}</div>
+    <div class="btns"><button class="primary" id="y">是同一个人（Y）</button><button id="n">不是（N）</button>${S.i ? '<button id="back">上一题</button>' : ''}</div></div>`;
+    document.getElementById("y").onclick = () => ans2(true);
+    document.getElementById("n").onclick = () => ans2(false);
+    const b = document.getElementById("back"); if (b) b.onclick = () => { S.i--; S.a2.pop(); render(); };
+  } else if (S.stage === "mid2") {
+    app.innerHTML = `<div class="card"><h2>第二部分完成</h2><p>最后是第三部分：上面一行汉字，下面一行公式，判断是不是同一个人写的。<kbd>Y</kbd> 是 / <kbd>N</kbd> 不是。</p>
+    <div class="btns"><button class="primary" id="go">继续</button></div></div>`;
+    document.getElementById("go").onclick = () => { S.stage = "p3"; S.i = 0; render(); };
+  } else if (S.stage === "p3") {
+    if (S.i >= N3) { S.stage = "done"; return render(); }
+    const t = DATA.t3[S.i];
+    app.innerHTML = `<div class="meta"><span>第三部分 · 公式和汉字是同一个人写的吗？</span><span>${S.i+1} / ${N3}</span></div>
+    <div class="bar"><i style="width:${S.i/N3*100}%"></i></div>
+    <div class="card"><div class="line">${img(t.f)}</div>
+    <div class="btns"><button class="primary" id="y">是同一个人（Y）</button><button id="n">不是（N）</button>${S.i ? '<button id="back">上一题</button>' : ''}</div></div>`;
+    document.getElementById("y").onclick = () => ans3(true);
+    document.getElementById("n").onclick = () => ans3(false);
+    const b = document.getElementById("back"); if (b) b.onclick = () => { S.i--; S.a3.pop(); render(); };
+  } else {
+    const ok = S.a1.filter((a, i) => a.pick === DATA.t1[i].real).length, n = S.a1.length, ci = wilson(ok, n);
+    const rows = ["real","p2","p1v3","mismatch"].map(c => { const v = S.a2.filter((a, i) => DATA.t2[i].cond === c); const y = v.filter(a => a.same).length; return [c, y, v.length]; });
+    const NAME = {real:"真迹（一个人写的）", p2:"新做法生成", p1v3:"旧做法生成", mismatch:"真迹，但数字换成别人的"};
+    const rows3 = ["own","other","p1v3"].map(c => { const v = S.a3.filter((a, i) => DATA.t3[i].cond === c); return [c, v.filter(a => a.same).length, v.length]; });
+    const NAME3 = {own:"公式用这个人自己的字形", other:"公式用另一个人的字形", p1v3:"公式用旧做法（公共字形）"};
+    const code = btoa(unescape(encodeURIComponent(JSON.stringify({v:DATA.version, a3:S.a3.map((a,i)=>[DATA.t3[i].id,DATA.t3[i].cond,a.same?1:0,Math.round(a.ms)]), a1:S.a1.map((a,i)=>[DATA.t1[i].id,a.pick===DATA.t1[i].real?1:0,Math.round(a.ms)]), a2:S.a2.map((a,i)=>[DATA.t2[i].id,DATA.t2[i].cond,a.same?1:0,Math.round(a.ms)])}))));
+    app.innerHTML = `<h1>完成了，谢谢</h1>
+    <div class="card"><h2>第一部分：找真迹</h2>
+    <p>答对 <b>${ok} / ${n}</b>（${pct(ok/n)}，95% 区间 ${pct(ci[0])}–${pct(ci[1])}）。瞎猜是 50%；区间包含 50% 说明分不出哪行是生成的。</p>
+    <h2 style="margin-top:14px">第二部分：判断为"同一个人"的比例</h2>
+    <table><tr><th>这一行实际是</th><th>判为同一个人</th><th>题数</th></tr>
+    ${rows.map(([c,y,m]) => `<tr><td>${NAME[c]}</td><td>${m ? pct(y/m) : "–"}</td><td>${m}</td></tr>`).join("")}</table>
+    <p class="hint">新做法的比例接近真迹、并且明显高于"数字换成别人的"，才算通过。</p>
+    ${N3 ? `<h2 style="margin-top:14px">第三部分：公式判断为"同一个人"的比例</h2>
+    <table><tr><th>下面的公式实际是</th><th>判为同一个人</th><th>题数</th></tr>
+    ${rows3.map(([c,y,m]) => `<tr><td>${NAME3[c]}</td><td>${m ? pct(y/m) : "–"}</td><td>${m}</td></tr>`).join("")}</table>
+    <p class="hint">"自己的字形"明显高于"另一个人的"，说明公式带上了这个人的特点。</p>` : ""}
+    <h2 style="margin-top:14px">结果码</h2><p>复制下面这段，发回给 Claude 就行。</p>
+    <textarea readonly id="code">${code}</textarea>
+    <div class="btns"><button class="primary" id="copy">复制结果码</button><button id="reset">清空重做</button></div></div>`;
+    document.getElementById("copy").onclick = async () => { const t = document.getElementById("code"); try { await navigator.clipboard.writeText(t.value); document.getElementById("copy").textContent = "已复制"; } catch (e) { t.select(); } };
+    document.getElementById("reset").onclick = () => { if (confirm("清空所有答案，从头开始？")) { S = {stage:"intro", i:0, a1:[], a2:[], a3:[]}; render(); } };
+  }
+}
+function ans1(k){ S.a1[S.i] = {pick:k, ms:performance.now()-t0}; S.i++; render(); }
+function ans2(v){ S.a2[S.i] = {same:v, ms:performance.now()-t0}; S.i++; render(); }
+function ans3(v){ S.a3[S.i] = {same:v, ms:performance.now()-t0}; S.i++; render(); }
+document.addEventListener("keydown", e => {
+  if (S.stage === "p1" && (e.key === "a" || e.key === "b")) ans1(e.key);
+  if (S.stage === "p2" && (e.key === "y" || e.key === "n")) ans2(e.key === "y");
+  if (S.stage === "p3" && (e.key === "y" || e.key === "n")) ans3(e.key === "y");
+});
+render();
+</script>
+</body>
+</html>

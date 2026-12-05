@@ -1,0 +1,491 @@
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>holograph 字形表</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&family=STIX+Two+Text:ital@0;1&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: the six parts as a checklist on the left, one writing pad on the right; a line to write takes the full width. The pad is always white paper. */
+:root {
+  --bg: #f4f5f7;
+  --surface: #ffffff;
+  --fg: #181b22;
+  --muted: #5d6374;
+  --rule: #dde1e8;
+  --accent: #2c4c9e;
+  --accent-soft: #e5ebf8;
+  --done: #1f7a4d;
+  --done-soft: #e2f3ea;
+  --warn: #a55300;
+  --paper: #ffffff;
+  --guide: #c9d3e6;
+  --ink: #1d2235;
+  --font-body: "Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --font-math: "STIX Two Text", "Cambria Math", "Times New Roman", serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #12141a; --surface: #1b1e26; --fg: #e8eaf0; --muted: #9aa1b3; --rule: #2c313c;
+    --accent: #94adf6; --accent-soft: #232c45; --done: #6fd3a0; --done-soft: #19352a; --warn: #f0a35e;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #12141a; --surface: #1b1e26; --fg: #e8eaf0; --muted: #9aa1b3; --rule: #2c313c;
+  --accent: #94adf6; --accent-soft: #232c45; --done: #6fd3a0; --done-soft: #19352a; --warn: #f0a35e;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg); font-family: var(--font-body); font-size: 15px; line-height: 1.6;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 28px 56px;
+}
+.wrap { max-width: 1100px; margin: 0 auto; display: grid; gap: 20px; }
+header { display: grid; gap: 8px; }
+h1 { font-size: 26px; margin: 0; text-wrap: balance; }
+.lead { color: var(--muted); margin: 0; max-width: 68ch; }
+.status { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; font-size: 14px; }
+.bar { flex: 1 1 220px; height: 8px; background: var(--rule); border-radius: 4px; overflow: hidden; min-width: 160px; }
+.bar > i { display: block; height: 100%; background: var(--done); width: 0; transition: width .3s; }
+.num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.note { font-size: 13.5px; color: var(--muted); margin: 0; }
+.warn { color: var(--warn); }
+.main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 440px); gap: 20px; align-items: start; }
+.main.wide { grid-template-columns: minmax(0, 1fr); }
+.main.wide .writer { order: -1; position: static; }
+@media (max-width: 820px) { .main { grid-template-columns: 1fr; } .writer { order: -1; position: static !important; } }
+.index { background: var(--surface); border: 1px solid var(--rule); border-radius: 10px; padding: 16px; display: grid; gap: 18px; min-width: 0; }
+.part { display: grid; gap: 6px; }
+.part h2 { font-size: 14px; margin: 0; font-weight: 500; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.part h2 .step { font-family: var(--font-mono); font-size: 12px; color: var(--muted); }
+.part h2 .cnt { margin-left: auto; font-family: var(--font-mono); font-size: 12px; color: var(--muted); font-weight: 400; }
+.part h2 .cnt.ok { color: var(--done); }
+.part p { margin: 0; font-size: 13px; color: var(--muted); max-width: 60ch; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { font: inherit; min-width: 44px; height: 44px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--rule); background: var(--surface); color: var(--fg);
+        cursor: pointer; display: inline-flex; align-items: center; justify-content: center; position: relative; font-size: 20px; }
+.chip.m { font-family: var(--font-math); }
+.chip.ln { font-size: 14px; height: auto; min-height: 44px; padding: 6px 12px; text-align: left; justify-content: flex-start; max-width: 100%; }
+.chip small { position: absolute; right: 3px; bottom: 1px; font-family: var(--font-mono); font-size: 9.5px; color: var(--muted); }
+.chip.ln small { position: static; margin-left: 10px; }
+.chip.half { border-color: var(--accent); }
+.chip.full { background: var(--done-soft); border-color: var(--done); }
+.chip.full small { color: var(--done); }
+.chip[aria-current="true"] { outline: 2px solid var(--accent); outline-offset: 1px; }
+.chip:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.writer { background: var(--surface); border: 1px solid var(--rule); border-radius: 10px; padding: 16px; display: grid; gap: 12px; position: sticky; top: max(12px, env(safe-area-inset-top, 0px)); min-width: 0; }
+.target { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.target .glyph { font-size: 40px; line-height: 1.1; }
+.target .glyph.m { font-family: var(--font-math); }
+.target .glyph.ln { font-size: 22px; line-height: 1.5; }
+.target .label { font-family: var(--font-mono); font-size: 13px; color: var(--muted); }
+.pad { position: relative; width: 100%; max-width: 100%; aspect-ratio: 1; background: var(--paper); border-radius: 8px; border: 1px solid var(--rule); overflow: hidden; touch-action: none; }
+.wide .pad { aspect-ratio: 6.5; }
+@media (max-width: 700px) { .wide .pad { aspect-ratio: 4; } }
+.pad canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
+.row { display: flex; gap: 8px; flex-wrap: wrap; }
+button.btn { font: inherit; font-size: 14px; padding: 8px 14px; border-radius: 8px; border: 1px solid var(--rule); background: var(--surface); color: var(--fg); cursor: pointer; min-height: 40px; }
+button.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--surface); }
+button.btn:disabled { opacity: .45; cursor: default; }
+.saved { display: flex; gap: 10px; flex-wrap: wrap; min-height: 20px; }
+.saved figure { margin: 0; position: relative; width: 64px; height: 64px; background: var(--paper); border: 1px solid var(--rule); border-radius: 6px; }
+.wide .saved figure { width: min(100%, 390px); height: 60px; }
+.saved canvas { width: 100%; height: 100%; display: block; }
+.saved button { position: absolute; top: -9px; right: -9px; width: 24px; height: 24px; border-radius: 12px; border: 1px solid var(--rule); background: var(--surface); color: var(--muted); font-size: 13px; line-height: 1; cursor: pointer; padding: 0; }
+.tips { margin: 0; padding-left: 1.2em; font-size: 13.5px; color: var(--muted); display: grid; gap: 2px; max-width: 70ch; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+
+<div class="wrap">
+  <header>
+    <h1 id="hTitle">holograph 字形表</h1>
+    <p class="lead" id="hLead">一共六部分，十分钟左右。生成的整页里，汉字、数字、字母和公式符号都会照你写的样子来，字的大小、倾斜和字距按第 5 部分的两行估计。第 6 部分程序生成时看不到，只用来检验像不像你。</p>
+    <ul class="tips" id="hTips">
+      <li>像平时写作业那样写，不用刻意工整，也不要照着印刷体描。</li>
+      <li>最好用 iPad 和触控笔；手指也可以；鼠标写出来不像你平时的字。</li>
+      <li>写错了点“撤销一笔”或“清空”；已保存的可以点右上角的 × 删掉重写。</li>
+    </ul>
+    <div class="status">
+      <span><span id="lDone">已完成</span> <b class="num" id="nDone">0</b> / <span class="num" id="nTotal">0</span></span>
+      <div class="bar" aria-hidden="true"><i id="barFill"></i></div>
+      <span class="note" id="saveState">正在连接…</span>
+    </div>
+    <div class="row" id="sheetRow">
+      <label class="note" for="sheetSel" id="lSheet">选表</label>
+      <select id="sheetSel" class="btn"></select>
+      <button class="btn" id="bDownload" type="button">下载我写的</button>
+      <label class="btn" id="lImport">导入<input type="file" id="fImport" accept=".json,application/json" hidden></label>
+    </div>
+  </header>
+
+  <div class="main" id="main">
+    <div class="index" id="index" aria-label="目录"></div>
+
+    <section class="writer" aria-label="书写区">
+      <div class="target">
+        <span class="glyph" id="tGlyph">永</span>
+        <span class="label" id="tLabel"></span>
+      </div>
+      <div class="pad" id="pad"><canvas id="cv" aria-label="书写区域"></canvas></div>
+      <div class="row">
+        <button class="btn primary" id="bSave" type="button" disabled>保存</button>
+        <button class="btn" id="bUndo" type="button" disabled>撤销一笔</button>
+        <button class="btn" id="bClear" type="button" disabled>清空</button>
+        <button class="btn" id="bNext" type="button">跳到下一项</button>
+      </div>
+      <p class="note" id="hint"></p>
+      <div class="saved" id="saved" aria-label="已保存的"></div>
+    </section>
+  </div>
+</div>
+
+<script>
+// Each item is one document in the "p3" collection:
+//   {key, part, text, latex, samples: [{strokes: [[[x, y, t], ...], ...], w, h, pointer, at}]}
+// Box items: x, y in units of the box side (0..1, y down). Line items: x, y in units of the pad height.
+// t in ms since the first stroke of that sample.
+const LEGACY = [
+  { id: "zh", name: "汉字", need: 1, kind: "box", math: false,
+    about: "每个字写一遍。程序用这 15 个字学你的汉字写法，再写出其他字。",
+    items: "永我的是你们国说道题解得数想写".split("").map(c => [c, c]) },
+  { id: "dg", name: "数字", need: 2, kind: "box", math: true,
+    about: "每个数字写两遍，两遍不必一样。",
+    items: "0123456789".split("").map(c => [c, c]) },
+  { id: "en", name: "字母", need: 1, kind: "box", math: true,
+    about: "公式里最常见的 15 个小写字母，每个写一遍。没写的字母由程序按你的字母风格补出来。",
+    items: "abcdefgknprstxy".split("").map(c => [c, c]) },
+  { id: "op", name: "符号", need: 1, kind: "box", math: true,
+    about: "每个写一遍。根号和分数线由程序画，不用写。",
+    items: [["+", "+"], ["−", "-"], ["×", "\\times"], ["=", "="], ["(", "("], [")", ")"], ["/", "/"],
+            ["%", "\\%"], [":", ":"], ["π", "\\pi"], ["∫", "\\int"], ["Σ", "\\sum"]] },
+  { id: "ln", name: "两行自然书写", need: 1, kind: "line", math: false,
+    about: "照平时的大小和速度连着写完一行，中间不要停下来调整。用来估计你的字大小、倾斜和字距，里面的数字也会用上。",
+    items: [["今天是2025年10月26日，气温在17到8度之间。", null], ["第3题的答案是49，误差约为0.5%，见表2。", null]] },
+  { id: "ho", name: "两行检验用", need: 1, kind: "line", math: false,
+    about: "写法同上。生成时程序看不到这两行，之后拿来和生成的字比，判断像不像你。",
+    items: [["这次考试平均分是86分，比上次高了7分。", null], ["设f(x)=ax+b，当x=2时y=7，求a和b。", null]] },
+];
+// P11 sheets (generated by python3 -m p11.web from p11/sheets.py)
+const SHEETS = /*SHEETS*/{"short_zh":{"id":"short_zh","lang":"zh","size":"short","parts":[{"id":"zh","name":"汉字","about":"每个字写一遍。程序用这些字学你的汉字写法，再写出其他字。","need":1,"kind":"box","math":false,"items":[["永","永"],["我","我"],["的","的"],["是","是"],["你","你"],["们","们"],["国","国"],["说","说"],["道","道"],["题","题"],["解","解"],["得","得"],["数","数"],["想","想"],["写","写"]]},{"id":"dg","name":"数字","about":"每个写两遍，两遍不必一样。","need":2,"kind":"box","math":true,"items":[["0","0"],["1","1"],["2","2"],["3","3"],["4","4"],["5","5"],["6","6"],["7","7"],["8","8"],["9","9"]]},{"id":"en","name":"小写字母","about":"每个写一遍。没写的字母由程序按你的风格补出来。","need":1,"kind":"box","math":true,"items":[["a","a"],["b","b"],["c","c"],["d","d"],["e","e"],["f","f"],["g","g"],["k","k"],["n","n"],["p","p"],["r","r"],["s","s"],["t","t"],["x","x"],["y","y"]]},{"id":"op","name":"符号","about":"每个写一遍。根号和分数线由程序画，不用写。","need":1,"kind":"box","math":true,"items":[["+","+"],["−","-"],["×","\\times"],["÷","\\div"],["=","="],["(","("],[")",")"],["/","/"],[":",":"],["<","<"],[">",">"],["π","\\pi"],["∫","\\int"],["Σ","\\sum"]]},{"id":"ln","name":"自然书写","about":"照平时的大小和速度连着写完一行。用来估计你的字大小、倾斜和字距，里面的数字也会用上。","need":1,"kind":"line","math":false,"items":[["今天是2025年10月26日，气温在17到8度之间。",null],["第3题的答案是49，误差约为0.5%，见表2。",null]]}]},"long_zh":{"id":"long_zh","lang":"zh","size":"long","parts":[{"id":"zh","name":"汉字","about":"每个字写一遍。程序用这些字学你的汉字写法，再写出其他字。","need":1,"kind":"box","math":false,"items":[["永","永"],["我","我"],["的","的"],["是","是"],["你","你"],["们","们"],["国","国"],["说","说"],["道","道"],["题","题"],["解","解"],["得","得"],["数","数"],["想","想"],["写","写"],["设","设"],["已","已"],["知","知"],["求","求"],["证","证"],["明","明"],["因","因"],["此","此"],["所","所"],["以","以"],["由","由"],["函","函"],["积","积"],["分","分"],["矩","矩"]]},{"id":"dg","name":"数字","about":"每个写两遍，两遍不必一样。","need":2,"kind":"box","math":true,"items":[["0","0"],["1","1"],["2","2"],["3","3"],["4","4"],["5","5"],["6","6"],["7","7"],["8","8"],["9","9"]]},{"id":"en","name":"小写字母","about":"每个写一遍。没写的字母由程序按你的风格补出来。","need":1,"kind":"box","math":true,"items":[["a","a"],["b","b"],["c","c"],["d","d"],["e","e"],["f","f"],["g","g"],["h","h"],["i","i"],["j","j"],["k","k"],["l","l"],["m","m"],["n","n"],["o","o"],["p","p"],["q","q"],["r","r"],["s","s"],["t","t"],["u","u"],["v","v"],["w","w"],["x","x"],["y","y"],["z","z"]]},{"id":"up","name":"大写字母","about":"每个写一遍。","need":1,"kind":"box","math":true,"items":[["A","A"],["B","B"],["C","C"],["D","D"],["E","E"],["F","F"],["G","G"],["H","H"],["I","I"],["J","J"],["K","K"],["L","L"],["M","M"],["N","N"],["O","O"],["P","P"],["Q","Q"],["R","R"],["S","S"],["T","T"],["U","U"],["V","V"],["W","W"],["X","X"],["Y","Y"],["Z","Z"]]},{"id":"gk","name":"希腊字母","about":"每个写一遍，照你平时在公式里的写法。","need":1,"kind":"box","math":true,"items":[["α","\\alpha"],["β","\\beta"],["γ","\\gamma"],["δ","\\delta"],["ε","\\epsilon"],["η","\\eta"],["θ","\\theta"],["λ","\\lambda"],["μ","\\mu"],["ν","\\nu"],["ξ","\\xi"],["ρ","\\rho"],["σ","\\sigma"],["τ","\\tau"],["φ","\\phi"],["ψ","\\psi"],["ω","\\omega"],["Γ","\\Gamma"],["Δ","\\Delta"],["Θ","\\Theta"],["Λ","\\Lambda"],["Π","\\Pi"],["Φ","\\Phi"],["Ψ","\\Psi"],["Ω","\\Omega"]]},{"id":"op","name":"符号","about":"每个写一遍。根号和分数线由程序画，不用写。","need":1,"kind":"box","math":true,"items":[["+","+"],["−","-"],["×","\\times"],["÷","\\div"],["=","="],["(","("],[")",")"],["/","/"],[":",":"],["<","<"],[">",">"],["π","\\pi"],["∫","\\int"],["Σ","\\sum"],["≤","\\le"],["≥","\\ge"],["≠","\\ne"],["≈","\\approx"],["±","\\pm"],["∞","\\infty"],["∂","\\partial"],["∇","\\nabla"],["∏","\\prod"],["∈","\\in"],["⊂","\\subset"],["∪","\\cup"],["∩","\\cap"],["∅","\\emptyset"],["→","\\rightarrow"],["⇒","\\Rightarrow"],["∀","\\forall"],["∃","\\exists"],["[","["],["]","]"],["{","\\{"],["}","\\}"],["|","|"],["·","\\cdot"],["!","!"],["′","\\prime"],["≡","\\equiv"],["∼","\\sim"],["⊥","\\perp"],["∠","\\angle"],["%","\\%"]]},{"id":"fm","name":"公式","about":"照平时写作业的样子写这一行公式，上下标、分数照常写。","need":1,"kind":"line","math":true,"items":[["∫₀¹ x² dx = 1/3",null],["P(A∪B) = P(A) + P(B) − P(AB)",null],["det(A − λE) = 0,  λ₁ = 2",null]]},{"id":"ln","name":"自然书写","about":"照平时的大小和速度连着写完一行。用来估计你的字大小、倾斜和字距，里面的数字也会用上。","need":1,"kind":"line","math":false,"items":[["今天是2025年10月26日，气温在17到8度之间。",null],["第3题的答案是49，误差约为0.5%，见表2。",null],["由已知条件，当n=12时总和为156。",null],["答：这个矩阵的秩是3，行列式等于0。",null]]},{"id":"ho","name":"检验用","about":"写法同上。程序生成时看不到这两行，只用来检验像不像你。","need":1,"kind":"line","math":false,"items":[["这次考试平均分是86分，比上次高了7分。",null],["设f(x)=ax+b，当x=2时y=7，求a和b。",null]]}]},"short_en":{"id":"short_en","lang":"en","size":"short","parts":[{"id":"dg","name":"Digits","about":"Write each digit twice; the two need not match.","need":2,"kind":"box","math":true,"items":[["0","0"],["1","1"],["2","2"],["3","3"],["4","4"],["5","5"],["6","6"],["7","7"],["8","8"],["9","9"]]},{"id":"en","name":"Lowercase letters","about":"Write each once, the way you usually do.","need":1,"kind":"box","math":true,"items":[["a","a"],["b","b"],["c","c"],["d","d"],["e","e"],["f","f"],["g","g"],["h","h"],["i","i"],["j","j"],["k","k"],["l","l"],["m","m"],["n","n"],["o","o"],["p","p"],["q","q"],["r","r"],["s","s"],["t","t"],["u","u"],["v","v"],["w","w"],["x","x"],["y","y"],["z","z"]]},{"id":"op","name":"Symbols","about":"Write each once. Square roots and fraction bars are drawn by the program.","need":1,"kind":"box","math":true,"items":[["+","+"],["−","-"],["×","\\times"],["÷","\\div"],["=","="],["(","("],[")",")"],["/","/"],[":",":"],["<","<"],[">",">"],["π","\\pi"],["∫","\\int"],["Σ","\\sum"]]},{"id":"ln","name":"Natural writing","about":"Write the line in one go at your usual size and speed. It sets the size, slant and spacing.","need":1,"kind":"line","math":false,"items":[["On October 26, 2025 it was between 8 and 17 degrees.",null],["The answer to problem 3 is 49, with an error of about 0.5%.",null]]}]},"long_en":{"id":"long_en","lang":"en","size":"long","parts":[{"id":"dg","name":"Digits","about":"Write each digit twice; the two need not match.","need":2,"kind":"box","math":true,"items":[["0","0"],["1","1"],["2","2"],["3","3"],["4","4"],["5","5"],["6","6"],["7","7"],["8","8"],["9","9"]]},{"id":"en","name":"Lowercase letters","about":"Write each once, the way you usually do.","need":1,"kind":"box","math":true,"items":[["a","a"],["b","b"],["c","c"],["d","d"],["e","e"],["f","f"],["g","g"],["h","h"],["i","i"],["j","j"],["k","k"],["l","l"],["m","m"],["n","n"],["o","o"],["p","p"],["q","q"],["r","r"],["s","s"],["t","t"],["u","u"],["v","v"],["w","w"],["x","x"],["y","y"],["z","z"]]},{"id":"up","name":"Capital letters","about":"Write each once.","need":1,"kind":"box","math":true,"items":[["A","A"],["B","B"],["C","C"],["D","D"],["E","E"],["F","F"],["G","G"],["H","H"],["I","I"],["J","J"],["K","K"],["L","L"],["M","M"],["N","N"],["O","O"],["P","P"],["Q","Q"],["R","R"],["S","S"],["T","T"],["U","U"],["V","V"],["W","W"],["X","X"],["Y","Y"],["Z","Z"]]},{"id":"gk","name":"Greek letters","about":"Write each once, the way you write it in formulas.","need":1,"kind":"box","math":true,"items":[["α","\\alpha"],["β","\\beta"],["γ","\\gamma"],["δ","\\delta"],["ε","\\epsilon"],["η","\\eta"],["θ","\\theta"],["λ","\\lambda"],["μ","\\mu"],["ν","\\nu"],["ξ","\\xi"],["ρ","\\rho"],["σ","\\sigma"],["τ","\\tau"],["φ","\\phi"],["ψ","\\psi"],["ω","\\omega"],["Γ","\\Gamma"],["Δ","\\Delta"],["Θ","\\Theta"],["Λ","\\Lambda"],["Π","\\Pi"],["Φ","\\Phi"],["Ψ","\\Psi"],["Ω","\\Omega"]]},{"id":"op","name":"Symbols","about":"Write each once. Square roots and fraction bars are drawn by the program.","need":1,"kind":"box","math":true,"items":[["+","+"],["−","-"],["×","\\times"],["÷","\\div"],["=","="],["(","("],[")",")"],["/","/"],[":",":"],["<","<"],[">",">"],["π","\\pi"],["∫","\\int"],["Σ","\\sum"],["≤","\\le"],["≥","\\ge"],["≠","\\ne"],["≈","\\approx"],["±","\\pm"],["∞","\\infty"],["∂","\\partial"],["∇","\\nabla"],["∏","\\prod"],["∈","\\in"],["⊂","\\subset"],["∪","\\cup"],["∩","\\cap"],["∅","\\emptyset"],["→","\\rightarrow"],["⇒","\\Rightarrow"],["∀","\\forall"],["∃","\\exists"],["[","["],["]","]"],["{","\\{"],["}","\\}"],["|","|"],["·","\\cdot"],["!","!"],["′","\\prime"],["≡","\\equiv"],["∼","\\sim"],["⊥","\\perp"],["∠","\\angle"],["%","\\%"]]},{"id":"fm","name":"Formulas","about":"Write the formula as you would in homework, with scripts and fractions as usual.","need":1,"kind":"line","math":true,"items":[["∫₀¹ x² dx = 1/3",null],["P(A∪B) = P(A) + P(B) − P(AB)",null],["det(A − λE) = 0,  λ₁ = 2",null]]},{"id":"ln","name":"Natural writing","about":"Write the line in one go at your usual size and speed. It sets the size, slant and spacing.","need":1,"kind":"line","math":false,"items":[["On October 26, 2025 it was between 8 and 17 degrees.",null],["The answer to problem 3 is 49, with an error of about 0.5%.",null],["Since n = 12, the sum of the first n terms is 156.",null],["Hence the rank of the matrix is 3 and its determinant is 0.",null]]},{"id":"ho","name":"Check lines","about":"Same as above. The program never sees these two lines; they only check the result.","need":1,"kind":"line","math":false,"items":[["The class average on this exam was 86, up by 7 points.",null],["Let f(x) = ax + b. If y = 7 when x = 2, find a and b.",null]]}]},"supp_zh":{"id":"supp_zh","lang":"zh","size":"supp","parts":[{"id":"dg","name":"数字","about":"每个写一遍。","need":1,"kind":"box","math":true,"items":[["0","0"],["1","1"],["2","2"],["3","3"],["4","4"],["5","5"],["6","6"],["7","7"],["8","8"],["9","9"]]},{"id":"en","name":"小写字母","about":"每个写一遍。没写的字母由程序按你的风格补出来。","need":1,"kind":"box","math":true,"items":[["a","a"],["b","b"],["c","c"],["d","d"],["e","e"],["f","f"],["g","g"],["h","h"],["i","i"],["j","j"],["k","k"],["l","l"],["m","m"],["n","n"],["o","o"],["p","p"],["q","q"],["r","r"],["s","s"],["t","t"],["u","u"],["v","v"],["w","w"],["x","x"],["y","y"],["z","z"]]},{"id":"up","name":"大写字母","about":"每个写一遍。","need":1,"kind":"box","math":true,"items":[["A","A"],["B","B"],["C","C"],["D","D"],["E","E"],["F","F"],["G","G"],["H","H"],["I","I"],["J","J"],["K","K"],["L","L"],["M","M"],["N","N"],["O","O"],["P","P"],["Q","Q"],["R","R"],["S","S"],["T","T"],["U","U"],["V","V"],["W","W"],["X","X"],["Y","Y"],["Z","Z"]]},{"id":"gk","name":"希腊字母","about":"每个写一遍，照你平时在公式里的写法。","need":1,"kind":"box","math":true,"items":[["α","\\alpha"],["β","\\beta"],["γ","\\gamma"],["δ","\\delta"],["ε","\\epsilon"],["θ","\\theta"],["λ","\\lambda"],["μ","\\mu"],["σ","\\sigma"],["φ","\\phi"],["ω","\\omega"],["Δ","\\Delta"],["Ω","\\Omega"],["π","\\pi"],["Σ","\\sum"]]},{"id":"op","name":"符号","about":"每个写一遍。根号和分数线由程序画，不用写。","need":1,"kind":"box","math":true,"items":[["+","+"],["−","-"],["×","\\times"],["÷","\\div"],["=","="],["<","<"],[">",">"],["≤","\\le"],["≥","\\ge"],["≠","\\ne"],["≈","\\approx"],["±","\\pm"],["∞","\\infty"],["∫","\\int"],["∏","\\prod"],["∂","\\partial"],["∇","\\nabla"],["(","("],[")",")"],["[","["],["]","]"],["{","\\{"],["}","\\}"],["|","|"],["/","/"],["!","!"],["∈","\\in"],["→","\\rightarrow"],["·","\\cdot"],["′","\\prime"]]},{"id":"fm","name":"公式","about":"照平时写作业的样子写这一行公式，上下标、分数照常写。","need":1,"kind":"line","math":true,"items":[["∫₀¹ x² dx = 1/3",null],["P(A∪B) = P(A) + P(B) − P(AB)",null],["det(A − λE) = 0,  λ₁ = 2",null]]}]},"supp_en":{"id":"supp_en","lang":"en","size":"supp","parts":[{"id":"dg","name":"Digits","about":"Write each once.","need":1,"kind":"box","math":true,"items":[["0","0"],["1","1"],["2","2"],["3","3"],["4","4"],["5","5"],["6","6"],["7","7"],["8","8"],["9","9"]]},{"id":"en","name":"Lowercase letters","about":"Write each once, the way you usually do.","need":1,"kind":"box","math":true,"items":[["a","a"],["b","b"],["c","c"],["d","d"],["e","e"],["f","f"],["g","g"],["h","h"],["i","i"],["j","j"],["k","k"],["l","l"],["m","m"],["n","n"],["o","o"],["p","p"],["q","q"],["r","r"],["s","s"],["t","t"],["u","u"],["v","v"],["w","w"],["x","x"],["y","y"],["z","z"]]},{"id":"up","name":"Capital letters","about":"Write each once.","need":1,"kind":"box","math":true,"items":[["A","A"],["B","B"],["C","C"],["D","D"],["E","E"],["F","F"],["G","G"],["H","H"],["I","I"],["J","J"],["K","K"],["L","L"],["M","M"],["N","N"],["O","O"],["P","P"],["Q","Q"],["R","R"],["S","S"],["T","T"],["U","U"],["V","V"],["W","W"],["X","X"],["Y","Y"],["Z","Z"]]},{"id":"gk","name":"Greek letters","about":"Write each once, the way you write it in formulas.","need":1,"kind":"box","math":true,"items":[["α","\\alpha"],["β","\\beta"],["γ","\\gamma"],["δ","\\delta"],["ε","\\epsilon"],["θ","\\theta"],["λ","\\lambda"],["μ","\\mu"],["σ","\\sigma"],["φ","\\phi"],["ω","\\omega"],["Δ","\\Delta"],["Ω","\\Omega"],["π","\\pi"],["Σ","\\sum"]]},{"id":"op","name":"Symbols","about":"Write each once. Square roots and fraction bars are drawn by the program.","need":1,"kind":"box","math":true,"items":[["+","+"],["−","-"],["×","\\times"],["÷","\\div"],["=","="],["<","<"],[">",">"],["≤","\\le"],["≥","\\ge"],["≠","\\ne"],["≈","\\approx"],["±","\\pm"],["∞","\\infty"],["∫","\\int"],["∏","\\prod"],["∂","\\partial"],["∇","\\nabla"],["(","("],[")",")"],["[","["],["]","]"],["{","\\{"],["}","\\}"],["|","|"],["/","/"],["!","!"],["∈","\\in"],["→","\\rightarrow"],["·","\\cdot"],["′","\\prime"]]},{"id":"fm","name":"Formulas","about":"Write the formula as you would in homework, with scripts and fractions as usual.","need":1,"kind":"line","math":true,"items":[["∫₀¹ x² dx = 1/3",null],["P(A∪B) = P(A) + P(B) − P(AB)",null],["det(A − λE) = 0,  λ₁ = 2",null]]}]}}/*/SHEETS*/;
+const SHEET_NAMES = /*NAMES*/{"supp_zh": "holograph 字迹补充表", "supp_en": "holograph handwriting supplement", "short_zh": "holograph 字迹收集单（短表）", "long_zh": "holograph 字迹收集单（长表）", "short_en": "holograph handwriting sheet (short)", "long_en": "holograph handwriting sheet (long)"}/*/NAMES*/;
+const I18N = {
+  zh: { title: "holograph 字迹收集单", done: "已完成", sheet: "选表", download: "下载我写的", importF: "导入",
+        lead: "照平时写作业的样子写，程序会用这些字做出你自己的手写字迹。",
+        tips: ["像平时写作业那样写，不用刻意工整，也不要照着印刷体描。", "最好用 iPad 和触控笔；手指也可以；鼠标写出来不像你平时的字。",
+               "写错了点“撤销一笔”或“清空”；已保存的可以点右上角的 × 删掉重写。",
+               "你写的字只用来生成你自己的手写页面，不用于训练模型，也不用于评测；可以随时要求删除。"],
+        save: "保存", undo: "撤销一笔", clear: "清空", next: "跳到下一项", enough: n => `已写够 ${n} 遍`, nth: (n, k) => `第 ${n} / ${k} 遍`,
+        del: i => `删除第 ${i} 遍`, mouse: "用鼠标写出来的字不像平时的字，最好换触控笔或手指。", line: "写在虚线上，一行写完再保存。手机上请横屏。",
+        mathHint: "小写字母和数字的底部大致落在下面那条虚线上即可。", boxHint: "写在方框中间，大小随意。",
+        saved: "已保存", saving: "保存中…", full: "存储已满，无法再保存", failed: "没保存上，请再点一次保存",
+        allDone: "全部写完了，谢谢！点“下载我写的”，把文件交给发给你这张表的人。", allDoneDb: "全部写完了，谢谢！回到对话里说一声就行。",
+        local: "保存在这台设备的浏览器里。写完点“下载我写的”，把文件交给发给你这张表的人。", readonly: "只读：只有本页所有者可以写",
+        connecting: "正在连接…", connected: "已连接，写完点“保存”", noconn: "暂时连不上存储，写的内容还存不了", nodb: "存储不可用，写的内容存不了",
+        imported: n => `已导入 ${n} 项`, badfile: "这个文件读不了" },
+  en: { title: "holograph handwriting sheet", done: "Done", sheet: "Sheet", download: "Download my writing", importF: "Import",
+        lead: "Write as you do in homework; the program turns this into your own handwriting.",
+        tips: ["Write the way you usually do in homework; no need to be extra neat, and do not trace print.", "A tablet and stylus is best; a finger works too; a mouse does not look like your writing.",
+               "Made a mistake? Use Undo or Clear; a saved one can be deleted with the × at its corner.",
+               "What you write is used only to make your own handwritten pages: never to train models or for evaluation, and it is deleted whenever you ask."],
+        save: "Save", undo: "Undo stroke", clear: "Clear", next: "Skip", enough: n => `written ${n}×`, nth: (n, k) => `${n} of ${k}`,
+        del: i => `Delete sample ${i}`, mouse: "Writing with a mouse does not look like your handwriting; use a stylus or a finger.", line: "Write on the dashed line, the whole line, then Save. On a phone, turn it sideways.",
+        mathHint: "Let lowercase letters and digits sit roughly on the lower dashed line.", boxHint: "Write in the middle of the box, any size.",
+        saved: "Saved", saving: "Saving…", full: "Storage is full", failed: "Not saved; please press Save again",
+        allDone: "All done, thank you! Press “Download my writing” and send the file to whoever gave you this sheet.", allDoneDb: "All done, thank you!",
+        local: "Saved in this browser on this device. When done, press “Download my writing” and send the file back.", readonly: "Read only: only the owner can write here",
+        connecting: "Connecting…", connected: "Connected; write, then Save", noconn: "Cannot reach storage yet", nodb: "Storage unavailable",
+        imported: n => `Imported ${n} items`, badfile: "Cannot read this file" },
+};
+const qs = new URLSearchParams(location.search);
+const want = qs.get("sheet") || location.hash.slice(1);
+const SHEET = SHEETS[want] ? want : (want === "p3" ? "p3" : "short_zh");
+const LANG = SHEET.endsWith("_en") ? "en" : "zh";
+const T = I18N[LANG];
+const PARTS = SHEET === "p3" ? LEGACY : SHEETS[SHEET].parts;
+const COLL = SHEET === "p3" ? "p3" : "sheet_" + SHEET;
+const ALL = PARTS.flatMap(p => p.items.map(([text, latex], i) => ({ part: p, text, latex, key: `${p.id}-${i}` })));
+const state = { idx: 0, docs: {}, strokes: [], pointer: "", db: null, writable: false };
+const $ = id => document.getElementById(id);
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+
+// ---------------- index
+function buildIndex() {
+  const host = $("index");
+  PARTS.forEach((p, k) => {
+    const g = document.createElement("div");
+    g.className = "part";
+    const h = document.createElement("h2");
+    h.innerHTML = `<span class="step">${k + 1}</span><span></span><span class="cnt" data-part="${p.id}"></span>`;
+    h.children[1].textContent = p.name;
+    const about = document.createElement("p");
+    about.textContent = p.about;
+    const chips = document.createElement("div");
+    chips.className = "chips";
+    ALL.forEach((it, i) => {
+      if (it.part !== p) return;
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "chip" + (p.math ? " m" : "") + (p.kind === "line" ? " ln" : "");
+      b.dataset.key = it.key;
+      b.innerHTML = "<span></span><small>0</small>";
+      b.firstChild.textContent = it.text;
+      b.setAttribute("aria-label", `${p.name}: ${it.text}`);
+      b.addEventListener("click", () => select(i));
+      chips.appendChild(b);
+    });
+    g.append(h, about, chips);
+    host.appendChild(g);
+  });
+  $("nTotal").textContent = ALL.length;
+}
+const count = it => (state.docs[it.key]?.samples || []).length;
+function renderIndex() {
+  let done = 0;
+  ALL.forEach(it => { if (count(it) >= it.part.need) done++; });
+  document.querySelectorAll(".chip").forEach(b => {
+    const it = ALL.find(x => x.key === b.dataset.key);
+    const n = count(it);
+    b.lastChild.textContent = n;
+    b.classList.toggle("full", n >= it.part.need);
+    b.classList.toggle("half", n > 0 && n < it.part.need);
+    b.setAttribute("aria-current", String(it === ALL[state.idx]));
+  });
+  document.querySelectorAll(".cnt").forEach(c => {
+    const its = ALL.filter(x => x.part.id === c.dataset.part);
+    const d = its.filter(x => count(x) >= x.part.need).length;
+    c.textContent = `${d} / ${its.length}`;
+    c.classList.toggle("ok", d === its.length);
+  });
+  $("nDone").textContent = done;
+  $("barFill").style.width = (100 * done / ALL.length) + "%";
+}
+
+// ---------------- writing pad
+const cv = $("cv"), ctx = cv.getContext("2d");
+let W = 0, H = 0, drawing = null, t0 = 0;
+const cur = () => ALL[state.idx];
+const isLine = () => cur().part.kind === "line";
+const unit = () => isLine() ? H : W;          // normalisation: box side, or pad height for a line
+function resize() {
+  const r = cv.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  W = r.width; H = r.height;
+  cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  redraw();
+}
+function redraw() {
+  ctx.clearRect(0, 0, W, H);
+  ctx.save();
+  ctx.strokeStyle = css("--guide"); ctx.setLineDash([5, 5]); ctx.lineWidth = 1;
+  const ys = isLine() ? [0.8] : (cur().part.math ? [0.42, 0.72] : []);
+  for (const y of ys) { ctx.beginPath(); ctx.moveTo(0, H * y); ctx.lineTo(W, H * y); ctx.stroke(); }
+  ctx.restore();
+  ctx.strokeStyle = css("--ink");
+  ctx.lineWidth = Math.max(2.2, Math.min(W, H) / 120); ctx.lineCap = "round"; ctx.lineJoin = "round";
+  const u = unit();
+  for (const s of state.strokes) drawStroke(ctx, s, u);
+}
+function drawStroke(c, s, k) {
+  if (!s.length) return;
+  c.beginPath(); c.moveTo(s[0][0] * k, s[0][1] * k);
+  if (s.length === 1) c.lineTo(s[0][0] * k + 0.1, s[0][1] * k);
+  for (let i = 1; i < s.length; i++) c.lineTo(s[i][0] * k, s[i][1] * k);
+  c.stroke();
+}
+function pt(e) {
+  const r = cv.getBoundingClientRect(), u = isLine() ? r.height : r.width;
+  return [+((e.clientX - r.left) / u).toFixed(4), +((e.clientY - r.top) / u).toFixed(4), Math.round(e.timeStamp - t0)];
+}
+const MIN_STEP = 0.004;   // drop points closer than this (in units) to the last kept one; keeps documents small
+function push(p) {
+  const q = drawing[drawing.length - 1];
+  if (!q || Math.hypot(p[0] - q[0], p[1] - q[1]) >= MIN_STEP) drawing.push(p);
+}
+cv.addEventListener("pointerdown", e => {
+  e.preventDefault();
+  cv.setPointerCapture(e.pointerId);
+  if (!state.strokes.length) t0 = e.timeStamp;
+  state.pointer = e.pointerType || "";
+  drawing = [pt(e)];
+  state.strokes.push(drawing);
+  redraw(); updateButtons();
+});
+cv.addEventListener("pointermove", e => {
+  if (!drawing) return;
+  const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
+  for (const ev of evs) push(pt(ev));
+  redraw();
+});
+const end = e => { if (drawing && e && e.type === "pointerup") push(pt(e)); drawing = null; updateButtons(); };
+cv.addEventListener("pointerup", end);
+cv.addEventListener("pointercancel", end);
+
+// ---------------- saved samples
+function renderSaved() {
+  const host = $("saved");
+  host.textContent = "";
+  const it = cur();
+  (state.docs[it.key]?.samples || []).forEach((s, i) => {
+    const f = document.createElement("figure");
+    const c = document.createElement("canvas");
+    f.appendChild(c);
+    host.appendChild(f);
+    const r = f.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+    c.width = Math.round(r.width * dpr); c.height = Math.round(r.height * dpr);
+    const x = c.getContext("2d");
+    x.setTransform(dpr, 0, 0, dpr, 0, 0);
+    x.strokeStyle = css("--ink"); x.lineWidth = 1.6; x.lineCap = "round"; x.lineJoin = "round";
+    const k = it.part.kind === "line" ? r.height : r.width;
+    for (const st of s.strokes) drawStroke(x, st, k * (it.part.kind === "line" ? 1 : 1));
+    const del = document.createElement("button");
+    del.type = "button"; del.textContent = "×"; del.setAttribute("aria-label", T.del(i + 1));
+    del.disabled = !state.writable;
+    del.addEventListener("click", () => removeSample(it, i));
+    f.appendChild(del);
+  });
+  const n = count(it), need = it.part.need;
+  $("tLabel").textContent = n >= need ? T.enough(n) : (need > 1 ? T.nth(n + 1, need) : "");
+}
+function updateButtons() {
+  const has = state.strokes.length > 0;
+  $("bSave").disabled = !has || !state.writable;
+  $("bUndo").disabled = !has;
+  $("bClear").disabled = !has;
+  const h = $("hint");
+  if (state.pointer === "mouse" && has) { h.textContent = T.mouse; h.className = "note warn"; }
+  else if (isLine()) { h.textContent = T.line; h.className = "note"; }
+  else { h.textContent = cur().part.math ? T.mathHint : T.boxHint; h.className = "note"; }
+}
+function select(i) {
+  state.idx = (i + ALL.length) % ALL.length;
+  state.strokes = [];
+  const it = cur();
+  const g = $("tGlyph");
+  g.textContent = it.text;
+  g.className = "glyph" + (it.part.math ? " m" : "") + (it.part.kind === "line" ? " ln" : "");
+  $("main").classList.toggle("wide", it.part.kind === "line");
+  resize(); renderSaved(); renderIndex(); updateButtons();
+}
+
+// ---------------- storage: the artifact's database when there is one, else this browser (and a file to send back)
+const queues = {};
+const LS = "formulanet_" + COLL;   // the old name: keeps what people have already written
+const note = (t, warn) => { $("saveState").textContent = t; $("saveState").className = "note" + (warn ? " warn" : ""); };
+function lsWrite() {
+  try { localStorage.setItem(LS, JSON.stringify(state.docs)); return true; } catch (e) { return false; }
+}
+function write(it, body) {
+  if (!state.db) { lsWrite() ? note(T.saved) : note(T.full, true); return Promise.resolve(); }
+  // one write at a time per document
+  queues[it.key] = (queues[it.key] || Promise.resolve()).then(() => state.db.collection(COLL).doc(it.key).set(body))
+    .then(() => note(T.saved), e => note(e && e.code === "quota_exceeded" ? T.full : T.failed, true));
+  lsWrite();
+  return queues[it.key];
+}
+function bodyOf(it, samples) {
+  return { key: it.key, sheet: SHEET, part: it.part.id, kind: it.part.kind, text: it.text, latex: it.latex, samples };
+}
+async function saveSample() {
+  const it = cur();
+  const prev = state.docs[it.key]?.samples || [];
+  const r = cv.getBoundingClientRect();
+  const sample = { strokes: state.strokes.map(s => s.map(p => [p[0], p[1], p[2]])), w: Math.round(r.width), h: Math.round(r.height),
+                   pointer: state.pointer, at: Date.now() };
+  const body = bodyOf(it, [...prev, sample]);
+  state.docs[it.key] = body;
+  state.strokes = [];
+  note(T.saving);
+  redraw(); renderSaved(); renderIndex(); updateButtons();
+  await write(it, body);
+  if (count(it) >= it.part.need) {
+    let next = ALL.findIndex((x, j) => j > state.idx && count(x) < x.part.need);
+    if (next < 0) next = ALL.findIndex(x => count(x) < x.part.need);
+    if (next >= 0) select(next);
+    else note(state.db ? T.allDoneDb : T.allDone);
+  }
+}
+function removeSample(it, i) {
+  const samples = [...(state.docs[it.key]?.samples || [])];
+  samples.splice(i, 1);
+  state.docs[it.key] = bodyOf(it, samples);
+  renderSaved(); renderIndex();
+  write(it, state.docs[it.key]);
+}
+function download() {
+  const blob = new Blob([JSON.stringify({ sheet: SHEET, saved: new Date().toISOString(), docs: Object.values(state.docs) })],
+                        { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `holograph_${SHEET}.json`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+async function importFile(f) {
+  try {
+    const J = JSON.parse(await f.text());
+    const docs = (J.docs || []).filter(d => d && d.key && ALL.some(x => x.key === d.key));
+    for (const d of docs) { state.docs[d.key] = d; if (state.writable) await write(ALL.find(x => x.key === d.key), d); }
+    lsWrite(); note(T.imported(docs.length)); renderIndex(); renderSaved(); updateButtons();
+  } catch (e) { note(T.badfile, true); }
+}
+
+$("bSave").addEventListener("click", saveSample);
+$("bUndo").addEventListener("click", () => { state.strokes.pop(); redraw(); updateButtons(); });
+$("bClear").addEventListener("click", () => { state.strokes = []; redraw(); updateButtons(); });
+$("bNext").addEventListener("click", () => select(state.idx + 1));
+$("bDownload").addEventListener("click", download);
+$("fImport").addEventListener("change", e => { if (e.target.files[0]) importFile(e.target.files[0]); e.target.value = ""; });
+
+// ---------------- language and sheet chooser
+document.documentElement.lang = LANG === "zh" ? "zh-CN" : "en";
+document.title = SHEET === "p3" ? "holograph 字形表" : (SHEET_NAMES[SHEET] || T.title);
+$("hTitle").textContent = document.title;
+if (SHEET !== "p3") {
+  $("hLead").textContent = T.lead;
+  $("hTips").textContent = "";
+  for (const t of T.tips) { const li = document.createElement("li"); li.textContent = t; $("hTips").appendChild(li); }
+}
+$("lDone").textContent = T.done; $("lSheet").textContent = T.sheet; $("bDownload").textContent = T.download;
+$("lImport").firstChild.textContent = T.importF;
+$("bSave").textContent = T.save; $("bUndo").textContent = T.undo; $("bClear").textContent = T.clear; $("bNext").textContent = T.next;
+for (const id of [...Object.keys(SHEETS), ...(SHEET === "p3" ? ["p3"] : [])]) {
+  const o = document.createElement("option");
+  o.value = id; o.textContent = id === "p3" ? "holograph 字形表（P3）" : SHEET_NAMES[id];
+  o.selected = id === SHEET;
+  $("sheetSel").appendChild(o);
+}
+$("sheetSel").addEventListener("change", e => { const u = new URL(location.href); u.searchParams.set("sheet", e.target.value); u.hash = ""; location.href = u.toString(); });
+
+buildIndex();
+new ResizeObserver(() => resize()).observe(cv);
+select(0);
+
+(async () => {
+  let db = null;
+  try { db = window.claude?.use ? await window.claude.use("db") : null; } catch (e) { db = null; }
+  if (!db) {                                  // a plain page (sent to someone, opened from a file): this browser only
+    try { Object.assign(state.docs, JSON.parse(localStorage.getItem(LS) || "{}")); } catch (e) {}
+    state.writable = true;
+    note(T.local);
+    renderIndex(); renderSaved(); updateButtons();
+    return;
+  }
+  state.db = db;
+  let user = null;
+  try { user = await window.claude.use("user"); } catch (e) {}
+  state.writable = user ? user.isOwner() : false;
+  if (!state.writable) note(T.readonly, true);
+  else note(T.connecting);
+  const timer = setTimeout(() => note(T.noconn, true), 10000);
+  db.collection(COLL).onSnapshot(snap => {
+    if (!snap.metadata.fromCache) clearTimeout(timer);
+    snap.docs.forEach(d => { const v = d.data(); if (v && v.key) state.docs[v.key] = v; });
+    if (state.writable && !snap.metadata.fromCache && $("saveState").textContent === T.connecting) note(T.connected);
+    if (!drawing) { renderIndex(); renderSaved(); updateButtons(); }
+  }, () => { clearTimeout(timer); note(T.nodb, true); });
+})();
+</script>

@@ -1,0 +1,131 @@
+# Holograph Studio — Pinned Minimal TeX Live / TinyTeX Package Manifest
+# Audited directly from upstream vendor/holograph:
+#   - p6/texmath.py (PREAMBLE + unicode-math + xeCJK + STIX Two + FandolSong)
+#   - p8/figure.py  (standalone + tikz/pgf + pgfplots + circuitikz + chemfig + tikz-cd)
+#   - p9/papers.py  (kpsewhich FandolHei-Regular.otf for printed labels)
+#   - tests/courses/*.tex (common Pandoc/LaTeX preamble packages)
+
+# Core XeLaTeX engine & base LaTeX
+xetex
+latex-bin
+latex
+latexconfig
+latex-fonts
+kpathsea
+dvipdfmx
+tex-ini-files
+hyphen-base
+unicode-data
+ec
+cm
+etex
+pdftex
+
+# Core LaTeX3, math, color & graphics
+l3kernel
+l3packages
+amsmath
+mathtools
+amsfonts
+xcolor
+graphics
+graphics-def
+graphics-cfg
+tools
+etoolbox
+iftex
+xkeyval
+kvoptions
+kvsetkeys
+infwarerr
+ltxcmds
+epstopdf-pkg
+pdftexcmds
+grfext
+atbegshi
+atveryend
+bigintcalc
+bitset
+gettitlestring
+hycolor
+intcalc
+letltxmacro
+pdfescape
+refcount
+rerunfilecheck
+stringenc
+uniquecounter
+zapfding
+oberdiek
+
+# Chemistry, units & physics (p6/texmath.py)
+mhchem
+chemgreek
+siunitx
+translations
+physics
+
+# Unicode math, CJK & mandatory OpenType fonts (p6/texmath.py, p9/papers.py)
+unicode-math
+fontspec
+xecjk
+filehook
+lm
+lm-math
+stix2-otf
+fandol
+
+# Scientific diagrams & figures (p8/figure.py)
+standalone
+pgf
+pgfplots
+circuitikz
+chemfig
+simplekv
+tikz-cd
+xstring
+pgfopts
+varwidth
+preview
+currfile
+filemod
+gincltex
+
+# Common course / Pandoc preamble & p6/doc.py MATH_PACKAGES compatibility
+booktabs
+parskip
+microtype
+upquote
+bookmark
+hyperref
+url
+xurl
+geometry
+enumitem
+cancel
+cases
+esint
+stmaryrd
+jknapltx
+doublestroke
+bbm
+braket
+tensor
+was
+units
+chemformula
+derivative
+diffcoeff
+steinmetz
+circledsteps
+accents
+mathdots
+esvect
+multirow
+caption
+float
+colortbl
+listings
+fancyhdr
+setspace
+ulem
