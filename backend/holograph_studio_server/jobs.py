@@ -288,14 +288,34 @@ class JobManager:
                 except subprocess.TimeoutExpired:
                     proc.kill()
             else:
+                pgid: int | None = None
                 try:
-                    os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+                    pgid = os.getpgid(proc.pid)
                 except Exception:
+                    pgid = None
+                own_pgid: int | None = None
+                try:
+                    own_pgid = os.getpgrp()
+                except Exception:
+                    own_pgid = None
+                use_pg = pgid is not None and own_pgid is not None and pgid != own_pgid
+                if use_pg and pgid is not None:
+                    try:
+                        os.killpg(pgid, signal.SIGTERM)
+                    except Exception:
+                        proc.terminate()
+                else:
                     proc.terminate()
                 try:
                     proc.wait(timeout=3)
                 except subprocess.TimeoutExpired:
-                    proc.kill()
+                    if use_pg and pgid is not None:
+                        try:
+                            os.killpg(pgid, getattr(signal, "SIGKILL", 9))
+                        except Exception:
+                            proc.kill()
+                    else:
+                        proc.kill()
         except Exception:
             pass
 

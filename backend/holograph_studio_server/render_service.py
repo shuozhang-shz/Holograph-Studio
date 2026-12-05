@@ -314,6 +314,7 @@ def start_render_job(
             text=True,
             encoding="utf-8",
             errors="replace",
+            **({"start_new_session": True} if os.name != "nt" else {}),
             **no_window_kwargs(),
         )
         jobs.register_process(rec, proc)

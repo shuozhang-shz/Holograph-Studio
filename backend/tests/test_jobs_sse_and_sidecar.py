@@ -46,7 +46,11 @@ def test_job_sse_stream_and_cancellation(client: TestClient, auth_headers: dict[
     j_cancel = jobs.create("render", total_steps=1)
 
     def _long_subproc(rec):
-        proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+        proc = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(30)"],
+            stdin=subprocess.DEVNULL,
+            **({"start_new_session": True} if os.name != "nt" else {}),
+        )
         jobs.register_process(rec, proc)
         proc.wait()
         jobs.register_process(rec, None)
@@ -267,3 +271,51 @@ def test_live_piped_stdin_sidecar_child_worker_and_clean_shutdown(tmp_path: Path
         if proc.poll() is None:
             proc.kill()
             proc.wait(timeout=5)
+
+
+def test_terminate_proc_posix_killpg_guard(monkeypatch):
+    """POSIX _terminate_proc must never os.killpg our own process group, only isolated child sessions."""
+    import signal
+
+    killpg_calls: list[tuple[int, int]] = []
+
+    class FakeProc:
+        def __init__(self, pid: int, timeout_wait: bool = False) -> None:
+            self.pid = pid
+            self.timeout_wait = timeout_wait
+            self.terminated = False
+            self.killed = False
+
+        def poll(self):
+            return None
+
+        def terminate(self):
+            self.terminated = True
+
+        def wait(self, timeout=None):
+            if self.timeout_wait:
+                raise subprocess.TimeoutExpired("fake", timeout or 3)
+            return 0
+
+        def kill(self):
+            self.killed = True
+
+    monkeypatch.setattr(os, "name", "posix")
+    monkeypatch.setattr(os, "getpgrp", lambda: 1000, raising=False)
+    monkeypatch.setattr(os, "killpg", lambda pgid, sig: killpg_calls.append((pgid, sig)), raising=False)
+
+    # Case 1: Child shares our own process group (pgid == 1000) -> MUST NOT call os.killpg
+    monkeypatch.setattr(os, "getpgid", lambda pid: 1000, raising=False)
+    same_pg = FakeProc(pid=1001, timeout_wait=True)
+    JobManager._terminate_proc(same_pg)  # type: ignore[arg-type]
+    assert killpg_calls == []
+    assert same_pg.terminated is True
+    assert same_pg.killed is True
+
+    # Case 2: Child is in its own session/process group (pgid == 2002) -> calls os.killpg(2002, SIGTERM/SIGKILL)
+    monkeypatch.setattr(os, "getpgid", lambda pid: 2002, raising=False)
+    iso_pg = FakeProc(pid=2002, timeout_wait=True)
+    JobManager._terminate_proc(iso_pg)  # type: ignore[arg-type]
+    assert killpg_calls == [(2002, signal.SIGTERM), (2002, getattr(signal, "SIGKILL", 9))]
+    assert iso_pg.terminated is False
+    assert iso_pg.killed is False
