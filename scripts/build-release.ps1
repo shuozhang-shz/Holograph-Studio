@@ -89,6 +89,7 @@ if (Test-Path $ResourcesDir) {
     Remove-Item -Recurse -Force $ResourcesDir
 }
 New-Item -ItemType Directory -Force -Path $ResourcesDir | Out-Null
+"Staged runtime resources for Holograph Studio." | Set-Content -Path (Join-Path $ResourcesDir "README.txt") -Encoding UTF8
 
 Copy-CleanTree -Source $TinyTexSrc -Dest (Join-Path $ResourcesDir "runtime\tinytex")
 Copy-CleanTree -Source $PythonSrc -Dest (Join-Path $ResourcesDir "runtime\python")

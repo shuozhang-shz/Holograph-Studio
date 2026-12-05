@@ -21,6 +21,7 @@ bash "$SCRIPT_DIR/fetch-python-runtime.sh" "$PYTHON_SRC" "$ARCH"
 echo "[stage-resources] Assembling $RESOURCES_DIR for macOS ($ARCH)..."
 rm -rf "$RESOURCES_DIR"
 mkdir -p "$RESOURCES_DIR/runtime" "$RESOURCES_DIR/app"
+echo "Staged runtime resources for Holograph Studio." > "$RESOURCES_DIR/README.txt"
 
 cp -R "$TINYTEX_SRC" "$RESOURCES_DIR/runtime/tinytex"
 cp -R "$PYTHON_SRC" "$RESOURCES_DIR/runtime/python"

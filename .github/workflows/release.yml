@@ -174,18 +174,22 @@ jobs:
           bash scripts/stage-resources.sh "${{ matrix.arch }}"
 
       - name: Build Tauri 2 macOS DMG installer
-        uses: tauri-apps/tauri-action@v0
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        with:
-          projectPath: .
-          args: --target ${{ matrix.rust_target }} --bundles dmg
+          RAW_APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          RAW_APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          RAW_APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          RAW_APPLE_ID: ${{ secrets.APPLE_ID }}
+          RAW_APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          RAW_APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
+          [[ -n "$RAW_APPLE_CERTIFICATE" ]] && export APPLE_CERTIFICATE="$RAW_APPLE_CERTIFICATE"
+          [[ -n "$RAW_APPLE_CERTIFICATE_PASSWORD" ]] && export APPLE_CERTIFICATE_PASSWORD="$RAW_APPLE_CERTIFICATE_PASSWORD"
+          [[ -n "$RAW_APPLE_SIGNING_IDENTITY" ]] && export APPLE_SIGNING_IDENTITY="$RAW_APPLE_SIGNING_IDENTITY"
+          [[ -n "$RAW_APPLE_ID" ]] && export APPLE_ID="$RAW_APPLE_ID"
+          [[ -n "$RAW_APPLE_PASSWORD" ]] && export APPLE_PASSWORD="$RAW_APPLE_PASSWORD"
+          [[ -n "$RAW_APPLE_TEAM_ID" ]] && export APPLE_TEAM_ID="$RAW_APPLE_TEAM_ID"
+          npx --yes @tauri-apps/cli@2 build --target "${{ matrix.rust_target }}" --bundles dmg
 
       - name: Upload macOS DMG to GitHub Release
         env:

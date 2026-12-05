@@ -1,0 +1,1 @@
+Staged runtime resources (runtime/python, runtime/tinytex, app/holograph, app/backend, licenses, optional preload/) are placed here by scripts/build-release.ps1 or scripts/stage-resources.sh before Tauri bundling.
