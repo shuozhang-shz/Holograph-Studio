@@ -1467,7 +1467,7 @@ img.paper-sheet {
   bottom: 22px;
   left: 50%;
   transform: translateX(-50%);
-  padding: 9px 16px;
+  padding: 8px 14px;
   border-radius: var(--radius-pill);
   background: var(--text-primary);
   color: var(--bg-surface);
@@ -1475,6 +1475,208 @@ img.paper-sheet {
   font-weight: 500;
   box-shadow: var(--shadow-md);
   z-index: 100;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(680px, calc(100vw - 32px));
+}
+
+.toast-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.toast-action-btn {
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: #ffffff;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background 140ms var(--ease-apple);
+}
+
+.toast-action-btn:hover {
+  background: var(--accent-hover);
+}
+
+/* Interactive Page-1 Draggable Header Overlay (Apple Keynote-style) */
+.paper-frame-wrapper {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  line-height: 0;
+}
+
+.paper-frame-wrapper > .paper-sheet {
+  line-height: normal;
+}
+
+.header-drag-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 15;
+  overflow: hidden;
+}
+
+.header-drag-box {
+  position: absolute;
+  pointer-events: auto;
+  cursor: grab;
+  border-radius: 5px;
+  border: 1.5px dashed transparent;
+  background: transparent;
+  transition: border-color 140ms var(--ease-apple), background-color 140ms var(--ease-apple),
+    box-shadow 140ms var(--ease-apple);
+  user-select: none;
+  touch-action: none;
+}
+
+.header-drag-box:hover,
+.header-drag-box:focus-visible {
+  border-color: rgba(0, 102, 204, 0.55);
+  background: rgba(0, 102, 204, 0.06);
+  outline: none;
+}
+
+.header-drag-box.dragging {
+  cursor: grabbing;
+  border-style: solid;
+  border-color: var(--accent);
+  background: rgba(0, 102, 204, 0.14);
+  box-shadow: 0 4px 16px rgba(0, 102, 204, 0.22);
+}
+
+.header-drag-pill {
+  position: absolute;
+  left: 50%;
+  top: -22px;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: #ffffff;
+  font-family: var(--font-sans);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+  box-shadow: var(--shadow-xs);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 140ms var(--ease-apple);
+}
+
+.header-drag-box:hover .header-drag-pill,
+.header-drag-box:focus-visible .header-drag-pill,
+.header-drag-box.dragging .header-drag-pill {
+  opacity: 1;
+}
+
+.header-drag-box.near-top .header-drag-pill {
+  top: calc(100% + 4px);
+}
+
+.snap-guide-v {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  border-left: 1.5px dashed var(--accent);
+  opacity: 0.78;
+  pointer-events: none;
+}
+
+.snap-guide-h {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 1px;
+  border-top: 1.5px dashed var(--accent);
+  opacity: 0.78;
+  pointer-events: none;
+}
+
+.snap-guide-tag {
+  position: absolute;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--accent);
+  color: #ffffff;
+  font-family: var(--font-sans);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+/* Inspector Header Position Helpers */
+.header-hint-row {
+  margin-top: 5px;
+  font-size: 10.5px;
+  color: var(--text-tertiary);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.header-coords-bar {
+  margin-top: 6px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.header-coord-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  color: var(--text-secondary);
+}
+
+/* Save As Browser Modal */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.36);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 90;
+  padding: 16px;
+}
+
+.modal-sheet {
+  width: min(440px, 100%);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-medium);
+  border-radius: var(--radius-lg);
+  padding: 18px 20px;
+  box-shadow: var(--shadow-md);
+}
+
+.modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 14px;
 }
 
 @keyframes spin {

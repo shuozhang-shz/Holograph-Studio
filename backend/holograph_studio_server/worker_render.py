@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from .config import StudioConfig
-from .runtime_shim import apply_upstream_shims
+from .runtime_shim import apply_upstream_shims, set_active_header_layout
 
 
 def _emit(event: str, payload: dict[str, Any], out_stream: Any = None) -> None:
@@ -207,6 +207,7 @@ def run_render_spec(spec_path: Path) -> int:
             if v
         }
 
+        set_active_header_layout(spec.get("headerAlign", "right"), spec.get("headerPos"))
         files, doc = W.write_doc(
             prof,
             spec["content"],
@@ -230,6 +231,7 @@ def run_render_spec(spec_path: Path) -> int:
         )
         capture.flush()
     finally:
+        set_active_header_layout("right", None)
         sys.stdout = orig_stdout
         W.Profile.ensure = orig_ensure
 
@@ -273,6 +275,7 @@ def run_render_spec(spec_path: Path) -> int:
                 }
 
     elapsed_ms = int((time.monotonic() - t0) * 1000)
+    header_meta = getattr(doc, "_studio_header_meta", None) if doc is not None else None
     result = {
         "pageCount": page_count,
         "elapsedMs": elapsed_ms,
@@ -280,6 +283,11 @@ def run_render_spec(spec_path: Path) -> int:
         "handResolved": hand_resolved,
         "paperResolved": paper_resolved,
         "looksRendered": looks,
+        "headerAlign": header_meta["headerAlign"] if header_meta else spec.get("headerAlign", "right"),
+        "headerPos": header_meta["headerPos"] if header_meta else spec.get("headerPos"),
+        "headerBox": header_meta["headerBox"] if header_meta else None,
+        "headerAnchors": header_meta["headerAnchors"] if header_meta else None,
+        "headerUsedFormFields": bool(header_meta.get("headerUsedFormFields", False)) if header_meta else False,
         "pdfFile": pdf_file,
         "pdfSizeBytes": pdf_size,
         "pageFiles": page_files,

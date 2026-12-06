@@ -29,8 +29,40 @@ export type DeformType = 'flat' | 'curl' | 'crease' | 'wrinkle' | 'corner';
 export type LightType = 'daylight' | 'lamp' | 'shadow' | 'flash';
 export type ScanFilterMode = 'color' | 'gray' | 'bw';
 export type FigureStyle = 'freehand' | 'ruler';
+export type HeaderAlign = 'left' | 'center' | 'right' | 'custom';
+export type ExportFormat = 'pdf' | 'png' | 'jpg' | 'all';
 export type SheetKind = 'short_zh' | 'long_zh' | 'short_en' | 'long_en' | 'supp_zh' | 'supp_en';
 export type ProfileBuildMode = 'fast' | 'quality';
+
+export interface HeaderPosition {
+  x: number; // normalized [0.0, 1.0]
+  y: number; // normalized [0.0, 1.0]
+}
+
+export interface HeaderBox {
+  x: number; // normalized [0.0, 1.0] left
+  y: number; // normalized [0.0, 1.0] top
+  w: number; // normalized [0.0, 1.0] width
+  h: number; // normalized [0.0, 1.0] height
+  cx?: number; // normalized [0.0, 1.0] center X
+  cy?: number; // normalized [0.0, 1.0] center Y
+}
+
+export interface HeaderAnchors {
+  left: HeaderPosition;
+  center: HeaderPosition;
+  right: HeaderPosition;
+}
+
+export interface ToastAction {
+  label: string;
+  onClick: () => void;
+}
+
+export interface ToastNotification {
+  message: string;
+  action?: ToastAction;
+}
 
 export type PaperCategory = 'ruled' | 'grid' | 'school' | 'blank_dark';
 
@@ -87,6 +119,8 @@ export interface RenderOptions {
   strikeouts: number; // 0.0 - 0.15
   figureStyle: FigureStyle;
   header: string;
+  headerAlign: HeaderAlign;
+  headerPos: HeaderPosition;
   pageNumbers: boolean;
   maxPages: number | null;
   seed: number;
@@ -190,6 +224,7 @@ export interface AppSettings {
   editorFontSize: number;
   editorWordWrap: boolean;
   autoRenderPreview: boolean;
+  lastExportDir?: string;
   directories: StorageDirectories;
 }
 

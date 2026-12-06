@@ -464,7 +464,7 @@ Aligned directly with `docs/design-spec.md` §6 (`src/services/holographApi.ts`)
   }
 }
 ```
-Standard error codes: `INVALID_REQUEST`, `UNAUTHORIZED`, `HAND_NOT_FOUND`, `PAPER_NOT_FOUND`, `SCREEN_ONLY_CONFLICT`, `DATA_PACK_MISSING`, `TEX_NOT_FOUND`, `TEX_COMPILE_ERROR`, `PANDOC_ERROR`, `CUDA_UNAVAILABLE`, `ML_PACK_MISSING`, `PROFILE_EXISTS`, `PROFILE_INVALID_BUNDLE`, `JOB_NOT_FOUND`, `JOB_CANCELLED`, `INTERNAL_ERROR`.
+Standard error codes: `INVALID_REQUEST`, `UNAUTHORIZED`, `HAND_NOT_FOUND`, `PAPER_NOT_FOUND`, `SCREEN_ONLY_CONFLICT`, `DATA_PACK_MISSING`, `TEX_NOT_FOUND`, `TEX_COMPILE_ERROR`, `PANDOC_ERROR`, `CUDA_UNAVAILABLE`, `ML_PACK_MISSING`, `PROFILE_EXISTS`, `PROFILE_INVALID_BUNDLE`, `FORMAT_NOT_RENDERED`, `JOB_NOT_FOUND`, `JOB_CANCELLED`, `INTERNAL_ERROR`.
 
 **Unified `JobStatus` Schema (`GET /api/v1/jobs/{jobId}`):**
 ```json
@@ -594,6 +594,8 @@ Standard error codes: `INVALID_REQUEST`, `UNAUTHORIZED`, `HAND_NOT_FOUND`, `PAPE
       "messyText": null,
       "messyMath": null,
       "header": "张三 2023010101 概率论",
+      "headerAlign": "right",
+      "headerPos": null,
       "pageNumbers": true,
       "strikeouts": 0.0,
       "figureStyle": "freehand",
@@ -604,6 +606,13 @@ Standard error codes: `INVALID_REQUEST`, `UNAUTHORIZED`, `HAND_NOT_FOUND`, `PAPE
     }
   }
   ```
+  **Page-1 Header Positioning Coordinate Convention (`headerAlign` & `headerPos`):**
+  - `headerAlign`: `"left" | "center" | "right" | "custom"` (default `"right"` for backward compatibility).
+  - `headerPos`: optional `{"x": float, "y": float}` with both values in `[0.0, 1.0]` representing the **normalized center `(cx, cy)`** of the rendered header ink bounding box on full Page 1 (`0.0` = left/top edge of A4 `2480×3507`, `1.0` = right/bottom edge). Used when `headerAlign === "custom"`.
+  - Safe-margin clamping: backend clamps the placed ink box inside `2.5%` horizontal and `1.8%` vertical page margins so strokes never clip off-page, identically across all 5 looks (`pdf`, `ipad`, `photo`, `scan`, `scanapp`).
+  - Form-field papers (`answer_sheet`, `lab_report`): `headerAlign === "right"` preserves printed-field filling (`headerUsedFormFields: true`); `left` / `center` / `custom` explicitly override with positioned header strokes.
+  - Body flow: `left` / `center` / `right` reserve the top row (updating `p.y_top` on two-column papers too so Column 2 clears the header). `custom` reserves top space only when placed inside the first-line header band; elsewhere (top blank margin above line 1, or lower on Page 1) it floats freely as a 2D overlay.
+
   **Job `result` payload on completion:**
   ```json
   {
@@ -613,6 +622,15 @@ Standard error codes: `INVALID_REQUEST`, `UNAUTHORIZED`, `HAND_NOT_FOUND`, `PAPE
     "handResolved": "preset_neat",
     "paperResolved": "ruled_cream",
     "looksRendered": ["pdf", "ipad"],
+    "headerAlign": "right",
+    "headerPos": {"x": 0.815, "y": 0.071},
+    "headerBox": {"x": 0.690, "y": 0.062, "w": 0.250, "h": 0.018, "cx": 0.815, "cy": 0.071},
+    "headerAnchors": {
+      "left": {"x": 0.173, "y": 0.071},
+      "center": {"x": 0.500, "y": 0.071},
+      "right": {"x": 0.815, "y": 0.071}
+    },
+    "headerUsedFormFields": false,
     "diagnostics": [
       {"severity": "warning", "kind": "tex | missing_cjk | borrowed_cjk | screen_only | figure", "message": "...", "formula": null}
     ],
@@ -627,8 +645,34 @@ Standard error codes: `INVALID_REQUEST`, `UNAUTHORIZED`, `HAND_NOT_FOUND`, `PAPE
   ```
 - **`GET /api/v1/render/{jobId}/pdf`** → streams vector PDF (`application/pdf`).
 - **`GET /api/v1/render/{jobId}/pages/{page}/{look}`** → streams page image (`image/png` for `ipad`/`pdf` raster preview, `image/jpeg` for `photo|scan|scanapp`); pass `?thumb=1` for a 420px PNG thumbnail.
-- **`POST /api/v1/render/{jobId}/export`**  
-  Copies selected outputs (`looks`: `["pdf", "ipad", "photo", ...]`) to `targetDir` (defaults to `settings.outputDir`) with `stem` prefix. Returns `{"writtenFiles": ["E:\\HolographData\\output\\prob_zh.pdf", ...]}`.
+- **`POST /api/v1/render/{jobId}/export`** (Word-Style "Save As" + Legacy Directory Export)  
+  Request JSON (all optional):
+  ```json
+  {
+    "targetPath": "D:\\Homework\\作业3_最终版.pdf",
+    "targetDir": null,
+    "destDir": null,
+    "fileName": null,
+    "stem": null,
+    "format": "pdf | png | jpg | jpeg | all",
+    "looks": ["pdf"]
+  }
+  ```
+  - **Single-file Save As** (`format: "pdf"`, or 1-page `"png"` / `"jpg"` with `targetPath` or `fileName`): creates parent dirs if needed and writes directly to the exact chosen file path (overwriting safely after OS Save As confirmation). Auto-infers `format` from `targetPath` suffix when omitted.
+  - **Multi-page image Save As** (`"png"` / `"jpg"`, N > 1 pages): saves into `Path(targetPath).parent` using `Path(targetPath).stem` as `<stem>_1.<ext>`, `<stem>_2.<ext>`, … (or `<stem>_<look>_1.<ext>` when multiple looks share an extension).
+  - **All-format Save As** (`format: "all"`): saves into `Path(targetPath).parent` as `<stem>.pdf`, `<stem>_p<n>.png`, `<stem>_<look>_p<n>.jpg`.
+  - **Format integrity**: never writes PDF bytes into `.png`/`.jpg`; rasterizes/converts cleanly when valid or returns `400 FORMAT_NOT_RENDERED` when an explicitly requested unrendered look/PDF is absent.
+  - **Response JSON**:
+    ```json
+    {
+      "files": ["D:\\Homework\\作业3_最终版.pdf"],
+      "writtenFiles": ["D:\\Homework\\作业3_最终版.pdf"],
+      "primaryPath": "D:\\Homework\\作业3_最终版.pdf",
+      "savedDir": "D:\\Homework",
+      "targetDir": "D:\\Homework",
+      "count": 1
+    }
+    ```
 
 #### 4. Collection Sheets & Personal Hand Profiles
 - **`POST /api/v1/sheets/generate`**  
@@ -689,3 +733,8 @@ Standard error codes: `INVALID_REQUEST`, `UNAUTHORIZED`, `HAND_NOT_FOUND`, `PAPE
 - Applied 8 clean in-memory runtime shims without touching `vendor/holograph/` (Windows `env.profiles()` trailing-backslash fix, `Profile.borrow()` normalization, safe `Paths` writable `dataRoot`, Windows CJK fallback in `p9.papers`, custom `cacheDir` redirection for `texmath` & `figure`, read-only `glyphsheet/p11` PDF lookup, Windows `CREATE_NO_WINDOW`, and `p8.figure.compile_fig` Windows `WinError 32` PDF-close fix).
 - Verified against real local isolated TinyTeX (`e:\Holograph\runtime\tinytex\bin\windows`): `XeTeX 3.141592653-2.6-0.999998 (TeX Live 2026)`, all 4 OTF fonts (`STIXTwo*`, `Fandol*`), all 14 core packages, real LaTeX formula layout (`p6.texmath`), and real TikZ figure compilation (`p8.figure`) with zero errors.
 - Automated `pytest` suite (`backend/tests/`, 16 tests) covers Bearer auth, CORS, health, catalogs, settings/paths, cache clear, 6-sheet generation + web sheet, `.holograph-hand` export/import round-trip + privacy scrubbing + traversal/SHA-256 rejection, SSE progress streaming, subprocess job cancellation, offline preset tar import + traversal rejection, real live sidecar `HOLOGRAPH_SIDECAR_READY` handshake + stdin-EOF watchdog, and real TinyTeX formula + TikZ figure rendering.
+
+### Studio Feature Upgrades (`2026-12-06`)
+- Added **Patch 9** in `runtime_shim.py` (`p3.write.Doc.header`) for flexible Page-1 header positioning (`left` / `center` / `right` / free 2D `custom` `(x, y)` normalized center with safe-margin clamping, two-column `p.y_top` clearance, and form-field preservation on `answer_sheet`/`lab_report` when `align == "right"`), returning exact `headerBox`, `headerPos`, `headerAnchors`, and `headerUsedFormFields` in render results.
+- Upgraded `POST /api/v1/render/{jobId}/export` for Word-style "Save As" (`targetPath` / `fileName` / `destDir` / `targetDir`, single-file exact save, multi-page `<stem>_1.<ext>` numbering, `all` bundle save, genuine PNG/JPEG conversion/guard, returning `files`, `primaryPath`, `savedDir`, `count`).
+- Expanded automated `pytest` suite (`backend/tests/`) to **24/24 passed** (`29.72s`), including end-to-end real TinyTeX pixel-verified Page-1 header movement across `left`/`center`/`right`/`custom` (`pdf`/`ipad`/`photo`) and all Save As export modes.

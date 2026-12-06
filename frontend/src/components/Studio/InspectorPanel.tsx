@@ -6,7 +6,9 @@ import {
   Dices,
   Feather,
   FileSpreadsheet,
+  Move,
   PenTool,
+  RotateCcw,
   Sliders,
 } from 'lucide-react';
 import {
@@ -42,6 +44,10 @@ export const InspectorPanel: React.FC = () => {
     options,
     updateOptions,
     randomizeSeed,
+    headerAnchors,
+    health,
+    renderMode,
+    triggerRender,
     presets,
     personalProfiles,
     setView,
@@ -451,6 +457,80 @@ export const InspectorPanel: React.FC = () => {
               placeholder={t.inspector.headerPlaceholder}
               onChange={(e) => updateOptions({ header: e.target.value })}
             />
+
+            <div className="inspector-label" style={{ marginTop: 8 }}>
+              <span>{t.inspector.headerPositionLabel}</span>
+            </div>
+            <div className="look-tabs" style={{ width: '100%' }} role="radiogroup" aria-label={t.inspector.headerPositionLabel}>
+              {(
+                [
+                  ['left', t.inspector.headerAlignLeft],
+                  ['center', t.inspector.headerAlignCenter],
+                  ['right', t.inspector.headerAlignRight],
+                  ['custom', t.inspector.headerAlignCustom],
+                ] as const
+              ).map(([alignKey, label]) => (
+                <button
+                  key={alignKey}
+                  type="button"
+                  role="radio"
+                  aria-checked={options.headerAlign === alignKey}
+                  className={`look-tab ${options.headerAlign === alignKey ? 'active' : ''}`}
+                  style={{ flex: 1, padding: '3px 4px', fontSize: 11 }}
+                  onClick={() => {
+                    if (alignKey === 'custom') {
+                      updateOptions({ headerAlign: 'custom' });
+                    } else {
+                      const nextPatch = {
+                        headerAlign: alignKey,
+                        headerPos: headerAnchors[alignKey],
+                      };
+                      updateOptions(nextPatch);
+                      if (health?.connection === 'live' && renderMode === 'live' && options.header.trim()) {
+                        void triggerRender(nextPatch);
+                      }
+                    }
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            {options.header.trim().length > 0 && (
+              <div className="header-hint-row">
+                <Move size={11} style={{ flexShrink: 0, color: 'var(--accent)' }} />
+                <span>{t.inspector.headerDragHint}</span>
+              </div>
+            )}
+
+            {options.headerAlign === 'custom' && (
+              <div className="header-coords-bar">
+                <div className="header-coord-pills">
+                  <span>X {Math.round(options.headerPos.x * 100)}%</span>
+                  <span>·</span>
+                  <span>Y {Math.round(options.headerPos.y * 100)}%</span>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  style={{ height: 22, padding: '0 6px', fontSize: 11 }}
+                  onClick={() => {
+                    const resetPatch = {
+                      headerAlign: 'right' as const,
+                      headerPos: headerAnchors.right,
+                    };
+                    updateOptions(resetPatch);
+                    if (health?.connection === 'live' && renderMode === 'live' && options.header.trim()) {
+                      void triggerRender(resetPatch);
+                    }
+                  }}
+                >
+                  <RotateCcw size={11} />
+                  <span>{t.inspector.headerResetDefault}</span>
+                </button>
+              </div>
+            )}
 
             <div className="toggle-row">
               <span>{t.inspector.pageNumbers}</span>

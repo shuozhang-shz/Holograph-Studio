@@ -1,5 +1,10 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  DEFAULT_HEADER_ANCHORS,
+  extractParentDir,
+  sanitizeExportFilename,
+} from '../components/Studio/headerGeometry';
+import {
   COURSE_TEMPLATES,
   DEFAULT_RENDER_OPTIONS,
   INITIAL_DOCUMENTS,
@@ -9,11 +14,14 @@ import {
 } from '../data/catalog';
 import { TRANSLATIONS, type Translations } from '../i18n/translations';
 import { holographApi, SidecarApiError } from '../services/holographApi';
-import { tauriBridge } from '../services/tauriBridge';
+import { isTauriRuntime, tauriBridge, type FileFilterSpec } from '../services/tauriBridge';
 import type {
   AppSettings,
   AppView,
   EditorDiagnostic,
+  ExportFormat,
+  HeaderAnchors,
+  HeaderBox,
   PaperTemplate,
   PersonalHandProfile,
   PresetHandInfo,
@@ -23,6 +31,8 @@ import type {
   ResolvedTheme,
   RuntimeHealth,
   StudioDocument,
+  ToastAction,
+  ToastNotification,
 } from '../types/holograph';
 import { analyzeDiagnostics, safeReadJson, safeWriteJson } from './studioHelpers';
 
@@ -85,6 +95,8 @@ interface StudioContextValue {
   options: RenderOptions;
   updateOptions: (patch: Partial<RenderOptions>) => void;
   randomizeSeed: () => void;
+  headerBox: HeaderBox | null;
+  headerAnchors: HeaderAnchors;
 
   presets: PresetHandInfo[];
   personalProfiles: PersonalHandProfile[];
@@ -100,9 +112,17 @@ interface StudioContextValue {
   renderMode: 'live' | 'simulation';
   lastRenderDuration: number | null;
   history: RenderHistoryItem[];
-  triggerRender: () => Promise<void>;
+  triggerRender: (overrideOptions?: Partial<RenderOptions>) => Promise<void>;
   cancelRender: () => Promise<void>;
-  quickExportActive: (format?: 'pdf' | 'png' | 'jpg') => Promise<void>;
+  quickExportActive: (format?: ExportFormat) => Promise<void>;
+  saveAsModal: {
+    open: boolean;
+    format: ExportFormat;
+    defaultFilename: string;
+    defaultDir: string;
+  } | null;
+  confirmBrowserSaveAs: (fileName: string, dirPath: string) => Promise<void>;
+  closeSaveAsModal: () => void;
 
   health: RuntimeHealth | null;
   refreshHealth: () => Promise<void>;
@@ -119,8 +139,8 @@ interface StudioContextValue {
   importPresetPackFile: (explicitPath?: string) => Promise<void>;
   installMlExtensionPack: (action?: 'download_models' | 'install_torch_cuda') => Promise<void>;
 
-  toast: string | null;
-  showToast: (msg: string) => void;
+  toast: ToastNotification | null;
+  showToast: (msg: string, action?: ToastAction) => void;
 }
 
 const StudioContext = createContext<StudioContextValue | null>(null);
@@ -163,7 +183,15 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [renderMode, setRenderMode] = useState<'live' | 'simulation'>('simulation');
   const [lastRenderDuration, setLastRenderDuration] = useState<number | null>(null);
   const [backendDiagnostics, setBackendDiagnostics] = useState<EditorDiagnostic[]>([]);
+  const [headerBox, setHeaderBox] = useState<HeaderBox | null>(null);
+  const [headerAnchors, setHeaderAnchors] = useState<HeaderAnchors>(DEFAULT_HEADER_ANCHORS);
   const [history, setHistory] = useState<RenderHistoryItem[]>([]);
+  const [saveAsModal, setSaveAsModal] = useState<{
+    open: boolean;
+    format: ExportFormat;
+    defaultFilename: string;
+    defaultDir: string;
+  } | null>(null);
 
   const activeRenderAbortRef = useRef<AbortController | null>(null);
   const activeRenderJobIdRef = useRef<string | null>(null);
@@ -178,15 +206,16 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [assetJobSpeedMb, setAssetJobSpeedMb] = useState<number | null>(null);
   const [assetJobLogs, setAssetJobLogs] = useState<string[]>([]);
 
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<ToastNotification | null>(null);
 
-  const showToast = useCallback((msg: string) => {
-    setToast(msg);
+  const showToast = useCallback((msg: string, action?: ToastAction) => {
+    setToast({ message: msg, action });
   }, []);
 
   useEffect(() => {
     if (!toast) return;
-    const timer = window.setTimeout(() => setToast(null), 3000);
+    const ms = toast.action ? 6000 : 3000;
+    const timer = window.setTimeout(() => setToast(null), ms);
     return () => window.clearTimeout(timer);
   }, [toast]);
 
@@ -351,6 +380,9 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, []);
 
   const updateOptions = useCallback((patch: Partial<RenderOptions>) => {
+    if ('headerAlign' in patch || 'header' in patch || 'paper' in patch) {
+      setHeaderBox(null);
+    }
     setOptions((prev) => ({ ...prev, ...patch }));
   }, []);
 
@@ -508,112 +540,272 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     showToast(settings.language === 'zh-CN' ? '已取消渲染任务' : 'Render cancelled');
   }, [settings.language, showToast]);
 
-  const triggerRender = useCallback(async () => {
-    if (activeRenderAbortRef.current) {
-      activeRenderAbortRef.current.abort();
-    }
-    const controller = new AbortController();
-    activeRenderAbortRef.current = controller;
-    activeRenderJobIdRef.current = null;
+  const triggerRender = useCallback(
+    async (overrideOptions?: Partial<RenderOptions>) => {
+      const effectiveOptions: RenderOptions = overrideOptions
+        ? { ...options, ...overrideOptions }
+        : options;
 
-    setIsRendering(true);
-    setRenderProgress(12);
-    setRenderStageLabel(settings.language === 'zh-CN' ? '正在提交渲染任务…' : 'Submitting render job…');
-    setBackendDiagnostics([]);
-
-    try {
-      const res = await holographApi.renderDocument(
-        {
-          title: activeDoc.title,
-          format: activeDoc.format,
-          content: activeDoc.content,
-          options,
-        },
-        {
-          signal: controller.signal,
-          onJobStart: (jid) => {
-            activeRenderJobIdRef.current = jid;
-            setLastJobId(jid);
-          },
-          onProgress: (pct, stageLabel) => {
-            setRenderProgress(Math.max(5, Math.min(98, pct)));
-            if (stageLabel) setRenderStageLabel(stageLabel);
-          },
-        },
-      );
-
-      // Clean up previous Blob URLs before replacing
-      for (const oldUrl of blobUrlsRef.current) {
-        URL.revokeObjectURL(oldUrl);
+      if (activeRenderAbortRef.current) {
+        activeRenderAbortRef.current.abort();
       }
-      blobUrlsRef.current = res.pages.map((p) => p.url).filter((u): u is string => Boolean(u));
-
-      setLastJobId(res.jobId);
-      setRenderedPages(res.pages);
-      setRenderMode(res.mode);
-      setLastRenderDuration(res.durationSec);
-      setBackendDiagnostics(res.diagnostics);
-      setRenderProgress(100);
-      setRenderStageLabel('');
-
-      setHistory((prev) => [
-        {
-          id: res.jobId,
-          docTitle: activeDoc.title,
-          hand: options.hand,
-          paper: options.paper,
-          look: options.look,
-          pages: res.pages.length,
-          durationSec: res.durationSec,
-          timestamp: new Date().toLocaleTimeString(),
-          mode: res.mode,
-          outputFiles: res.outputFiles,
-        },
-        ...prev.slice(0, 14),
-      ]);
-    } catch (err) {
-      if (err instanceof SidecarApiError) {
-        if (err.code !== 'JOB_CANCELLED') {
-          setBackendDiagnostics([
-            {
-              id: `err-${Date.now()}`,
-              severity: 'error',
-              line: 1,
-              message: `${err.code}: ${err.message}${err.hint ? ` (${err.hint})` : ''}`,
-            },
-          ]);
-          showToast(err.message);
-        }
-      } else {
-        showToast(err instanceof Error ? err.message : String(err));
-      }
-    } finally {
-      activeRenderAbortRef.current = null;
+      const controller = new AbortController();
+      activeRenderAbortRef.current = controller;
       activeRenderJobIdRef.current = null;
-      setIsRendering(false);
-    }
-  }, [activeDoc, options, settings.language, showToast]);
 
-  const quickExportActive = useCallback(
-    async (format?: 'pdf' | 'png' | 'jpg') => {
-      const fmt: 'pdf' | 'png' | 'jpg' =
-        format ?? (options.look === 'pdf' ? 'pdf' : options.look === 'ipad' ? 'png' : 'jpg');
+      setIsRendering(true);
+      setRenderProgress(12);
+      setRenderStageLabel(settings.language === 'zh-CN' ? '正在提交渲染任务…' : 'Submitting render job…');
+      setBackendDiagnostics([]);
+
+      try {
+        const res = await holographApi.renderDocument(
+          {
+            title: activeDoc.title,
+            format: activeDoc.format,
+            content: activeDoc.content,
+            options: effectiveOptions,
+          },
+          {
+            signal: controller.signal,
+            onJobStart: (jid) => {
+              activeRenderJobIdRef.current = jid;
+              setLastJobId(jid);
+            },
+            onProgress: (pct, stageLabel) => {
+              setRenderProgress(Math.max(5, Math.min(98, pct)));
+              if (stageLabel) setRenderStageLabel(stageLabel);
+            },
+          },
+        );
+
+        // Clean up previous Blob URLs before replacing
+        for (const oldUrl of blobUrlsRef.current) {
+          URL.revokeObjectURL(oldUrl);
+        }
+        blobUrlsRef.current = res.pages.map((p) => p.url).filter((u): u is string => Boolean(u));
+
+        setLastJobId(res.jobId);
+        setRenderedPages(res.pages);
+        setRenderMode(res.mode);
+        setLastRenderDuration(res.durationSec);
+        setBackendDiagnostics(res.diagnostics);
+        setHeaderBox(res.headerBox ?? null);
+        if (res.headerAnchors) {
+          setHeaderAnchors(res.headerAnchors);
+        }
+        setRenderProgress(100);
+        setRenderStageLabel('');
+
+        setHistory((prev) => [
+          {
+            id: res.jobId,
+            docTitle: activeDoc.title,
+            hand: effectiveOptions.hand,
+            paper: effectiveOptions.paper,
+            look: effectiveOptions.look,
+            pages: res.pages.length,
+            durationSec: res.durationSec,
+            timestamp: new Date().toLocaleTimeString(),
+            mode: res.mode,
+            outputFiles: res.outputFiles,
+          },
+          ...prev.slice(0, 14),
+        ]);
+      } catch (err) {
+        if (err instanceof SidecarApiError) {
+          if (err.code !== 'JOB_CANCELLED') {
+            setBackendDiagnostics([
+              {
+                id: `err-${Date.now()}`,
+                severity: 'error',
+                line: 1,
+                message: `${err.code}: ${err.message}${err.hint ? ` (${err.hint})` : ''}`,
+              },
+            ]);
+            showToast(err.message);
+          }
+        } else {
+          showToast(err instanceof Error ? err.message : String(err));
+        }
+      } finally {
+        activeRenderAbortRef.current = null;
+        activeRenderJobIdRef.current = null;
+        setIsRendering(false);
+      }
+    },
+    [activeDoc, options, settings.language, showToast],
+  );
+
+  const executeExportToPath = useCallback(
+    async (fmt: ExportFormat, targetPath: string) => {
+      const parentDir = extractParentDir(targetPath) || settings.lastExportDir || settings.directories.outputDir;
+      const tr = TRANSLATIONS[settings.language];
       try {
         const res = await holographApi.exportRendered(
           lastJobId,
           fmt,
           options.look,
-          settings.directories.outputDir,
+          parentDir,
           activeDoc.title,
+          targetPath,
         );
-        const first = res.files[0] ?? `${activeDoc.title}.${fmt}`;
-        showToast(`${TRANSLATIONS[settings.language].preview.exportedToast}: ${first}`);
+        if (parentDir) {
+          setSettings((prev) => ({ ...prev, lastExportDir: parentDir }));
+        }
+        const revealTarget = res.primaryPath || res.files[0] || targetPath;
+        const multiSuffix =
+          res.files.length > 1
+            ? settings.language === 'zh-CN'
+              ? ` 等 ${res.files.length} 个文件`
+              : ` (+${res.files.length - 1} files)`
+            : '';
+        showToast(
+          `${tr.preview.exportedToast}: ${revealTarget}${multiSuffix}`,
+          isTauriRuntime()
+            ? {
+                label: tr.preview.revealLocation,
+                onClick: () => {
+                  void tauriBridge.openPathInOs(revealTarget);
+                },
+              }
+            : undefined,
+        );
       } catch (err) {
         showToast(err instanceof Error ? err.message : String(err));
       }
     },
-    [activeDoc.title, lastJobId, options.look, settings.directories.outputDir, settings.language, showToast],
+    [activeDoc.title, lastJobId, options.look, settings.directories.outputDir, settings.language, settings.lastExportDir, showToast],
   );
+
+  const quickExportActive = useCallback(
+    async (format?: ExportFormat) => {
+      const fmt: ExportFormat =
+        format ?? (options.look === 'pdf' ? 'pdf' : options.look === 'ipad' ? 'png' : 'jpg');
+      const tr = TRANSLATIONS[settings.language];
+      const defaultDir = settings.lastExportDir || settings.directories.outputDir;
+      const defaultExt = fmt === 'all' ? 'pdf' : fmt;
+      const defaultFilename = sanitizeExportFilename(activeDoc.title, defaultExt);
+
+      const allFilesLabel = settings.language === 'zh-CN' ? '所有文件' : 'All Files';
+      const filters: FileFilterSpec[] =
+        fmt === 'pdf'
+          ? [
+              { name: settings.language === 'zh-CN' ? 'PDF 文档' : 'PDF Document', extensions: ['pdf'] },
+              { name: allFilesLabel, extensions: ['*'] },
+            ]
+          : fmt === 'png'
+            ? [
+                { name: settings.language === 'zh-CN' ? 'PNG 图片' : 'PNG Image', extensions: ['png'] },
+                { name: allFilesLabel, extensions: ['*'] },
+              ]
+            : fmt === 'jpg'
+              ? [
+                  { name: settings.language === 'zh-CN' ? 'JPEG 图片' : 'JPEG Image', extensions: ['jpg', 'jpeg'] },
+                  { name: allFilesLabel, extensions: ['*'] },
+                ]
+              : [
+                  { name: settings.language === 'zh-CN' ? 'PDF / 图片文件' : 'PDF / Images', extensions: ['pdf', 'png', 'jpg'] },
+                  { name: allFilesLabel, extensions: ['*'] },
+                ];
+
+      // Path A: Native Word-style OS Save As Dialog in Tauri desktop shell
+      if (isTauriRuntime()) {
+        const chosenPath = await tauriBridge.saveFileDialog({
+          title: tr.preview.saveAsTitle,
+          defaultDir,
+          defaultName: defaultFilename,
+          filters,
+        });
+        if (!chosenPath) return; // User cancelled Save As
+        await executeExportToPath(fmt, chosenPath);
+        return;
+      }
+
+      // Path B1: Browser File System Access API (when supported for single-file live artifact)
+      const winAny = window as unknown as {
+        showSaveFilePicker?: (opts: {
+          suggestedName: string;
+          types?: Array<{ description: string; accept: Record<string, string[]> }>;
+        }) => Promise<{
+          createWritable: () => Promise<{ write: (data: Blob) => Promise<void>; close: () => Promise<void> }>;
+          name?: string;
+        }>;
+      };
+      if (typeof winAny.showSaveFilePicker === 'function' && fmt !== 'all' && renderMode === 'live') {
+        try {
+          const mime = fmt === 'pdf' ? 'application/pdf' : fmt === 'png' ? 'image/png' : 'image/jpeg';
+          const handle = await winAny.showSaveFilePicker({
+            suggestedName: defaultFilename,
+            types: [{ description: filters[0].name, accept: { [mime]: filters[0].extensions.map((e) => `.${e}`) } }],
+          });
+          const blob = await holographApi.fetchRenderedArtifactBlob(lastJobId, fmt, options.look, 1);
+          if (blob) {
+            const writable = await handle.createWritable();
+            await writable.write(blob);
+            await writable.close();
+            showToast(`${tr.preview.exportedToast}: ${handle.name || defaultFilename}`);
+            return;
+          }
+        } catch (err) {
+          if (err instanceof DOMException && err.name === 'AbortError') return;
+        }
+      }
+
+      // Path B2: Clean in-app Save As modal fallback
+      setSaveAsModal({
+        open: true,
+        format: fmt,
+        defaultFilename,
+        defaultDir,
+      });
+    },
+    [
+      activeDoc.title,
+      executeExportToPath,
+      lastJobId,
+      options.look,
+      renderMode,
+      settings.directories.outputDir,
+      settings.language,
+      settings.lastExportDir,
+      showToast,
+    ],
+  );
+
+  const confirmBrowserSaveAs = useCallback(
+    async (fileName: string, dirPath: string) => {
+      if (!saveAsModal) return;
+      const fmt = saveAsModal.format;
+      setSaveAsModal(null);
+      const sep = dirPath.includes('/') && !dirPath.includes('\\') ? '/' : '\\';
+      const cleanDir = dirPath.replace(/[\\/]+$/, '');
+      const targetPath = cleanDir ? `${cleanDir}${sep}${fileName}` : fileName;
+
+      // In live mode, write via sidecar targetPath; in browser offline mode, also trigger download if blob exists
+      if (health?.connection === 'live') {
+        await executeExportToPath(fmt, targetPath);
+        return;
+      }
+      // Offline browser fallback: download text/preview summary or notify
+      const blob = new Blob([activeDoc.content], { type: 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fileName;
+      a.click();
+      URL.revokeObjectURL(url);
+      if (cleanDir) {
+        setSettings((prev) => ({ ...prev, lastExportDir: cleanDir }));
+      }
+      showToast(`${TRANSLATIONS[settings.language].preview.exportedToast}: ${targetPath}`);
+    },
+    [activeDoc.content, executeExportToPath, health?.connection, saveAsModal, settings.language, showToast],
+  );
+
+  const closeSaveAsModal = useCallback(() => {
+    setSaveAsModal(null);
+  }, []);
 
   const startPresetPackDownload = useCallback(
     async (mirrorUrl?: string) => {
@@ -770,6 +962,8 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     options,
     updateOptions,
     randomizeSeed,
+    headerBox,
+    headerAnchors,
     presets,
     personalProfiles,
     addPersonalProfile,
@@ -786,6 +980,9 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     triggerRender,
     cancelRender,
     quickExportActive,
+    saveAsModal,
+    confirmBrowserSaveAs,
+    closeSaveAsModal,
     health,
     refreshHealth,
     restartSidecarEngine,

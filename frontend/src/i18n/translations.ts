@@ -47,6 +47,18 @@ export interface Translations {
     exportPdf: string;
     exportPng: string;
     exportJpg: string;
+    exportAll: string;
+    saveAsTitle: string;
+    saveAsFilenameLabel: string;
+    saveAsDirLabel: string;
+    saveAsConfirm: string;
+    saveAsCancel: string;
+    revealLocation: string;
+    dragHeaderPill: string;
+    snapLeft: string;
+    snapCenter: string;
+    snapRight: string;
+    snapTop: string;
     offlineBannerTitle: string;
     offlineBannerDesc: string;
     screenOnlyWarning: string;
@@ -86,6 +98,13 @@ export interface Translations {
     figureRuler: string;
     headerLabel: string;
     headerPlaceholder: string;
+    headerPositionLabel: string;
+    headerAlignLeft: string;
+    headerAlignCenter: string;
+    headerAlignRight: string;
+    headerAlignCustom: string;
+    headerDragHint: string;
+    headerResetDefault: string;
     pageNumbers: string;
     maxPages: string;
     maxPagesUnlimited: string;
@@ -242,9 +261,21 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       prevPage: '上一页',
       nextPage: '下一页',
       exportBtn: '导出',
-      exportPdf: '导出矢量 PDF',
-      exportPng: '导出高清 PNG',
-      exportJpg: '导出纸张照片 JPG',
+      exportPdf: '导出矢量 PDF…',
+      exportPng: '导出高清 PNG…',
+      exportJpg: '导出纸张照片 JPG…',
+      exportAll: '导出全部格式…',
+      saveAsTitle: '导出并另存为',
+      saveAsFilenameLabel: '文件名',
+      saveAsDirLabel: '保存目录',
+      saveAsConfirm: '保存导出',
+      saveAsCancel: '取消',
+      revealLocation: '打开所在位置',
+      dragHeaderPill: '拖动表头',
+      snapLeft: '左对齐',
+      snapCenter: '水平居中',
+      snapRight: '右对齐',
+      snapTop: '页眉基线',
       offlineBannerTitle: '本地模拟预览模式',
       offlineBannerDesc: 'Python 渲染引擎未连接，当前实时展示纸张、墨色与版式效果；启动内置引擎后将输出真实神经网络笔迹。',
       screenOnlyWarning: '当前深色纸张仅支持 iPad / PDF 矢量输出，拍照与扫描模式将自动切换为浅色底纸。',
@@ -282,8 +313,15 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       figureStyle: 'TikZ 图形风格',
       figureFreehand: '徒手绘制',
       figureRuler: '直尺辅助',
-      headerLabel: '首页表头 / 姓名学号',
+      headerLabel: '首页表头（姓名 / 学号）',
       headerPlaceholder: '如：张三 2024010101 大学物理',
+      headerPositionLabel: '表头位置',
+      headerAlignLeft: '左对齐',
+      headerAlignCenter: '居中',
+      headerAlignRight: '右对齐',
+      headerAlignCustom: '自由拖动',
+      headerDragHint: '可直接在第 1 页预览图上拖动表头到任意位置',
+      headerResetDefault: '重置默认',
       pageNumbers: '底部显示手写页码',
       maxPages: '最大页数限制',
       maxPagesUnlimited: '不限制',
@@ -438,9 +476,21 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       prevPage: 'Previous Page',
       nextPage: 'Next Page',
       exportBtn: 'Export',
-      exportPdf: 'Export Vector PDF',
-      exportPng: 'Export Crisp PNG',
-      exportJpg: 'Export Paper Photo JPG',
+      exportPdf: 'Export Vector PDF…',
+      exportPng: 'Export Crisp PNG…',
+      exportJpg: 'Export Paper Photo JPG…',
+      exportAll: 'Export All Formats…',
+      saveAsTitle: 'Export & Save As',
+      saveAsFilenameLabel: 'File Name',
+      saveAsDirLabel: 'Destination Folder',
+      saveAsConfirm: 'Save Export',
+      saveAsCancel: 'Cancel',
+      revealLocation: 'Reveal in Folder',
+      dragHeaderPill: 'Drag Header',
+      snapLeft: 'Left Margin',
+      snapCenter: 'Center',
+      snapRight: 'Right Margin',
+      snapTop: 'Header Baseline',
       offlineBannerTitle: 'Offline Simulation Preview',
       offlineBannerDesc: 'Local Python sidecar is not connected. Showing live paper, ink & layout preview; connect the engine for neural SDT strokes.',
       screenOnlyWarning: 'Dark paper templates only support iPad PNG & Vector PDF output. Photo/scan modes fall back to light stock.',
@@ -480,6 +530,13 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       figureRuler: 'Ruler Straight',
       headerLabel: 'First-Page Header',
       headerPlaceholder: 'e.g., Alice 20240101 Physics',
+      headerPositionLabel: 'Header Position',
+      headerAlignLeft: 'Left',
+      headerAlignCenter: 'Center',
+      headerAlignRight: 'Right',
+      headerAlignCustom: 'Free Drag',
+      headerDragHint: 'Drag the header directly anywhere on Page 1 preview',
+      headerResetDefault: 'Reset Default',
       pageNumbers: 'Handwritten Page Numbers',
       maxPages: 'Max Page Limit',
       maxPagesUnlimited: 'Unlimited',

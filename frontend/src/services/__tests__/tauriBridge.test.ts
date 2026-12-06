@@ -94,10 +94,25 @@ describe('TauriBridge', () => {
 
     expect(await bridge.pickDirectory('E:\\')).toBe('E:\\PickedFolder');
     expect(await bridge.pickFiles({ multiple: true })).toEqual(['E:\\Notes\\hw1.pdf', 'E:\\Notes\\hw2.pdf']);
-    expect(await bridge.saveFileDialog({ defaultName: 'alice.holograph-hand' })).toBe(
-      'E:\\Exports\\alice.holograph-hand',
-    );
-    expect(await bridge.openPathInOs('E:\\HolographData')).toBe(true);
+    expect(
+      await bridge.saveFileDialog({
+        title: '导出并另存为',
+        defaultDir: 'D:\\Homework',
+        defaultName: 'alice.holograph-hand',
+        filters: [{ name: 'PDF', extensions: ['pdf'] }],
+      }),
+    ).toBe('E:\\Exports\\alice.holograph-hand');
+    expect(invokeMock).toHaveBeenCalledWith('save_file_dialog', {
+      title: '导出并另存为',
+      defaultDir: 'D:\\Homework',
+      defaultName: 'alice.holograph-hand',
+      filters: [{ name: 'PDF', extensions: ['pdf'] }],
+    });
+    expect(await bridge.openPathInOs('E:\\HolographData\\hw.pdf', true)).toBe(true);
+    expect(invokeMock).toHaveBeenCalledWith('open_path_in_os', {
+      path: 'E:\\HolographData\\hw.pdf',
+      reveal: true,
+    });
     expect(await bridge.getPlatformInfo()).toEqual({ os: 'windows', arch: 'x86_64', isTauri: true });
   });
 });

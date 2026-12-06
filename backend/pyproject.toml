@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "holograph-studio-server"
-version = "0.1.0"
+version = "0.1.1"
 description = "Local HTTP/JSON + SSE sidecar backend for Holograph Studio."
 requires-python = ">=3.10"
 dependencies = [

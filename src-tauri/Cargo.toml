@@ -1,6 +1,6 @@
 [package]
 name = "holograph-studio"
-version = "0.1.0"
+version = "0.1.1"
 description = "Holograph Studio — Zero-install cross-platform desktop studio for handwritten homework synthesis"
 authors = ["Holograph Studio Contributors"]
 edition = "2021"

@@ -7,6 +7,9 @@ import {
 } from '../data/catalog';
 import type {
   EditorDiagnostic,
+  ExportFormat,
+  HeaderAnchors,
+  HeaderBox,
   LookMode,
   PaperTemplate,
   PersonalHandProfile,
@@ -51,6 +54,15 @@ export interface RenderResponsePayload {
   warnings: string[];
   diagnostics: EditorDiagnostic[];
   outputFiles: string[];
+  headerBox?: HeaderBox | null;
+  headerAnchors?: HeaderAnchors | null;
+}
+
+export interface ExportRenderedResult {
+  files: string[];
+  savedDir: string;
+  primaryPath: string;
+  simulated: boolean;
 }
 
 export interface ProfileBuildRequest {
@@ -427,7 +439,7 @@ export class HolographApiClient {
         sidecar: {
           installed: true,
           healthy: raw.status === 'ok',
-          version: `Python ${py.version ?? '3.12'} · Sidecar ${String(raw.sidecarVersion ?? '0.1.0')}`,
+          version: `Python ${py.version ?? '3.12'} · Sidecar ${String(raw.sidecarVersion ?? '0.1.1')}`,
           path: py.executable ?? '',
           detailZh: '本地 Python Sidecar 引擎运行正常。',
           detailEn: 'Local Python sidecar engine is healthy.',
@@ -634,6 +646,8 @@ export class HolographApiClient {
         messyText: payload.options.useSplitMessy ? payload.options.messyText : null,
         messyMath: payload.options.useSplitMessy ? payload.options.messyMath : null,
         header: payload.options.header || null,
+        headerAlign: payload.options.headerAlign,
+        headerPos: payload.options.headerAlign === 'custom' ? payload.options.headerPos : null,
         pageNumbers: payload.options.pageNumbers,
         strikeouts: payload.options.strikeouts,
         figureStyle: payload.options.figureStyle,
@@ -719,6 +733,31 @@ export class HolographApiClient {
         message: String(d.message ?? ''),
       }));
 
+      const rawHeaderBox = resultObj.headerBox as Record<string, unknown> | null | undefined;
+      const headerBox: HeaderBox | null =
+        rawHeaderBox && typeof rawHeaderBox === 'object'
+          ? {
+              x: Number(rawHeaderBox.x ?? 0),
+              y: Number(rawHeaderBox.y ?? 0),
+              w: Number(rawHeaderBox.w ?? 0),
+              h: Number(rawHeaderBox.h ?? 0),
+              cx: rawHeaderBox.cx !== undefined ? Number(rawHeaderBox.cx) : undefined,
+              cy: rawHeaderBox.cy !== undefined ? Number(rawHeaderBox.cy) : undefined,
+            }
+          : null;
+
+      const rawAnchors = (resultObj.headerAnchors ??
+        resultObj.headerDefaults ??
+        resultObj.defaultHeaderAnchors) as Record<string, Record<string, unknown>> | null | undefined;
+      const headerAnchors: HeaderAnchors | null =
+        rawAnchors && rawAnchors.left && rawAnchors.center && rawAnchors.right
+          ? {
+              left: { x: Number(rawAnchors.left.x), y: Number(rawAnchors.left.y) },
+              center: { x: Number(rawAnchors.center.x), y: Number(rawAnchors.center.y) },
+              right: { x: Number(rawAnchors.right.x), y: Number(rawAnchors.right.y) },
+            }
+          : null;
+
       const elapsedMs = Number(resultObj.elapsedMs ?? performance.now() - start);
       return {
         jobId,
@@ -728,6 +767,8 @@ export class HolographApiClient {
         warnings,
         diagnostics,
         outputFiles: [],
+        headerBox,
+        headerAnchors,
       };
     } catch (err) {
       // Never swallow explicit sidecar business errors (like TEX_COMPILE_ERROR or JOB_CANCELLED)
@@ -762,34 +803,88 @@ export class HolographApiClient {
 
   async exportRendered(
     jobId: string,
-    format: 'pdf' | 'png' | 'jpg',
+    format: ExportFormat,
     look: LookMode,
     targetDir?: string,
     stem?: string,
-  ): Promise<{ files: string[]; simulated: boolean }> {
-    const looksToExport: LookMode[] =
-      format === 'pdf' ? ['pdf'] : format === 'png' ? ['ipad'] : [look === 'scan' || look === 'scanapp' ? look : 'photo'];
+    targetPath?: string,
+  ): Promise<ExportRenderedResult> {
+    const looksToExport: LookMode[] | undefined =
+      format === 'all'
+        ? undefined
+        : format === 'pdf'
+          ? ['pdf']
+          : format === 'png'
+            ? ['ipad']
+            : [look === 'scan' || look === 'scanapp' ? look : 'photo'];
+
+    const fileName = targetPath ? targetPath.split(/[\\/]/).pop() ?? null : null;
+
     try {
-      const res = await this.requestJson<{ writtenFiles?: string[]; files?: string[] }>(
+      const res = await this.requestJson<{
+        writtenFiles?: string[];
+        files?: string[];
+        savedDir?: string;
+        primaryPath?: string;
+      }>(
         `/render/${encodeURIComponent(jobId)}/export`,
         {
           method: 'POST',
           body: JSON.stringify({
             looks: looksToExport,
             format,
+            targetPath: targetPath ?? null,
+            fileName,
             targetDir: targetDir ?? null,
+            destDir: targetDir ?? null,
             stem: stem ?? null,
           }),
         },
-        15_000,
+        20_000,
       );
-      return { files: res.writtenFiles ?? res.files ?? [], simulated: false };
+      const files = res.files ?? res.writtenFiles ?? [];
+      const primaryPath = res.primaryPath ?? files[0] ?? targetPath ?? '';
+      const savedDir =
+        res.savedDir ??
+        (primaryPath ? primaryPath.slice(0, Math.max(primaryPath.lastIndexOf('/'), primaryPath.lastIndexOf('\\'))) : targetDir ?? '');
+      return { files, savedDir, primaryPath, simulated: false };
     } catch (err) {
       if (err instanceof SidecarApiError) throw err;
+      const ext = format === 'all' ? 'pdf' : format;
+      const fallbackPath = targetPath || `${targetDir || 'E:\\HolographData\\output'}\\${stem || jobId}.${ext}`;
+      const fallbackDir =
+        targetDir ||
+        fallbackPath.slice(0, Math.max(fallbackPath.lastIndexOf('/'), fallbackPath.lastIndexOf('\\'))) ||
+        'E:\\HolographData\\output';
       return {
-        files: [`${targetDir || 'E:\\HolographData\\output'}\\${stem || jobId}.${format}`],
+        files: [fallbackPath],
+        savedDir: fallbackDir,
+        primaryPath: fallbackPath,
         simulated: true,
       };
+    }
+  }
+
+  async fetchRenderedArtifactBlob(
+    jobId: string,
+    format: 'pdf' | 'png' | 'jpg',
+    look: LookMode,
+    page = 1,
+  ): Promise<Blob | null> {
+    try {
+      await this.ensureConnection();
+      const path =
+        format === 'pdf'
+          ? `/render/${encodeURIComponent(jobId)}/pdf`
+          : `/render/${encodeURIComponent(jobId)}/pages/${page}/${format === 'png' ? 'ipad' : look === 'scan' || look === 'scanapp' ? look : 'photo'}`;
+      const res = await this.fetchImpl(this.resolveUrl(path), {
+        method: 'GET',
+        headers: this.authHeaders(false),
+      });
+      if (!res.ok) return null;
+      return await res.blob();
+    } catch {
+      return null;
     }
   }
 

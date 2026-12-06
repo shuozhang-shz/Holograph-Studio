@@ -22,6 +22,17 @@ _PATCHED = False
 _ACTIVE_CONFIG: StudioConfig | None = None
 _ACTIVE_TEXMATH_CACHE: str = "data/p6/texmath_cache.pkl"
 _ACTIVE_GLYPHSHEET_P11: Path | None = None
+_ACTIVE_HEADER_LAYOUT: dict[str, Any] = {"align": "right", "pos": None}
+
+
+def set_active_header_layout(align: str = "right", pos: dict[str, float] | None = None) -> None:
+    """Configure Page-1 header alignment & normalized center (x, y) for the next Doc.header() call."""
+    norm = str(align or "right").strip().lower()
+    _ACTIVE_HEADER_LAYOUT["align"] = norm if norm in ("left", "center", "right", "custom") else "right"
+    if isinstance(pos, dict) and "x" in pos and "y" in pos:
+        _ACTIVE_HEADER_LAYOUT["pos"] = {"x": float(pos["x"]), "y": float(pos["y"])}
+    else:
+        _ACTIVE_HEADER_LAYOUT["pos"] = None
 
 REQUIRED_TEX_FONTS = (
     "STIXTwoMath-Regular.otf",
@@ -629,6 +640,219 @@ def apply_upstream_shims(config: StudioConfig) -> None:
 
         p8_figure.compile_fig = _safe_compile_fig
         p8_figure._studio_compile_patched = True
+
+    # --- Patch 9: p3.write.Doc.header flexible Page-1 positioning (left / center / right / custom 2D) ---
+    if not getattr(p3_write.Doc, "_studio_header_patched", False):
+        import numpy as np
+
+        _orig_doc_header = p3_write.Doc.header
+
+        def _snap_one_rng(rng):
+            if rng is None:
+                return None
+            if hasattr(rng, "bit_generator"):
+                return ("np", rng.bit_generator.state)
+            if hasattr(rng, "getstate"):
+                return ("py", rng.getstate())
+            return None
+
+        def _restore_one_rng(rng, saved):
+            if rng is None or saved is None:
+                return
+            kind, state = saved
+            if kind == "np":
+                rng.bit_generator.state = state
+            elif kind == "py":
+                rng.setstate(state)
+
+        def _studio_doc_header(self, text):
+            if not text or not str(text).strip():
+                self._studio_header_meta = None
+                return
+
+            p = self.cur
+            W = float(self.W)
+            H = float(self.H)
+            SAFE_X = 0.025 * W
+            SAFE_Y = 0.018 * H
+            page_left = float(p.x0)
+            page_right = float(self._right(p))
+
+            align = str(_ACTIVE_HEADER_LAYOUT.get("align") or "right").strip().lower()
+            if align not in ("left", "center", "right", "custom"):
+                align = "right"
+            pos = _ACTIVE_HEADER_LAYOUT.get("pos")
+
+            def _box_from_glyphs(g_start: int):
+                pts = [q for g in p.glyphs[g_start:] for q in g["strokes"] if len(q)]
+                if not pts:
+                    return None
+                P = np.concatenate(pts)
+                return (float(P[:, 0].min()), float(P[:, 1].min()), float(P[:, 0].max()), float(P[:, 1].max()))
+
+            def _norm_box(x0: float, y0: float, x1: float, y1: float) -> dict[str, float]:
+                bx0 = max(0.0, min(1.0, x0 / W))
+                by0 = max(0.0, min(1.0, y0 / H))
+                bx1 = max(bx0, min(1.0, x1 / W))
+                by1 = max(by0, min(1.0, y1 / H))
+                bw = bx1 - bx0
+                bh = by1 - by0
+                return {
+                    "x": round(bx0, 5),
+                    "y": round(by0, 5),
+                    "w": round(bw, 5),
+                    "h": round(bh, 5),
+                    "cx": round(bx0 + bw / 2.0, 5),
+                    "cy": round(by0 + bh / 2.0, 5),
+                }
+
+            def _clamp_center(cx: float, cy: float, half_w: float, half_h: float) -> tuple[float, float]:
+                min_cx = SAFE_X + half_w
+                max_cx = W - SAFE_X - half_w
+                out_cx = (W / 2.0) if min_cx > max_cx else max(min_cx, min(max_cx, cx))
+                min_cy = SAFE_Y + half_h
+                max_cy = H - SAFE_Y - half_h
+                out_cy = (H / 2.0) if min_cy > max_cy else max(min_cy, min(max_cy, cy))
+                return out_cx, out_cy
+
+            # Preserve upstream printed form-field filling on answer_sheet / lab_report when align == "right"
+            if p.paper.get("fields") and align == "right":
+                g0 = len(p.glyphs)
+                _orig_doc_header(self, text)
+                fb = _box_from_glyphs(g0)
+                if fb is not None:
+                    hbox = _norm_box(*fb)
+                    span_w = max(fb[2] - fb[0], float(p.em))
+                    anchor_left_cx, anchor_y = _clamp_center(page_left + span_w * 0.25, (fb[1] + fb[3]) / 2.0, span_w * 0.25, (fb[3] - fb[1]) / 2.0)
+                    anchor_center_cx, _ = _clamp_center((page_left + page_right) / 2.0, anchor_y, span_w * 0.25, (fb[3] - fb[1]) / 2.0)
+                    anchor_right_cx, _ = _clamp_center(page_right - span_w * 0.25, anchor_y, span_w * 0.25, (fb[3] - fb[1]) / 2.0)
+                    self._studio_header_meta = {
+                        "headerAlign": "right",
+                        "headerPos": {"x": hbox["cx"], "y": hbox["cy"]},
+                        "headerBox": hbox,
+                        "headerAnchors": {
+                            "left": {"x": round(anchor_left_cx / W, 5), "y": round(anchor_y / H, 5)},
+                            "center": {"x": round(anchor_center_cx / W, 5), "y": round(anchor_y / H, 5)},
+                            "right": {"x": round(anchor_right_cx / W, 5), "y": round(anchor_y / H, 5)},
+                        },
+                        "headerUsedFormFields": True,
+                    }
+                else:
+                    self._studio_header_meta = None
+                return
+
+            initial_y = float(p.y)
+            em = float(p.em)
+
+            def _save_rngs():
+                return (
+                    _snap_one_rng(getattr(p, "rng", None)),
+                    _snap_one_rng(getattr(getattr(p, "src", None), "rng", None)),
+                    _snap_one_rng(getattr(getattr(p, "pen", None), "rng", None)),
+                    _snap_one_rng(getattr(getattr(p, "math", None), "rng", None)),
+                )
+
+            def _restore_rngs(saved):
+                _restore_one_rng(getattr(p, "rng", None), saved[0])
+                _restore_one_rng(getattr(getattr(p, "src", None), "rng", None), saved[1])
+                _restore_one_rng(getattr(getattr(p, "pen", None), "rng", None), saved[2])
+                _restore_one_rng(getattr(getattr(p, "math", None), "rng", None), saved[3])
+
+            # Pass 1A: Measure default top-row vertical position & line advance on this paper
+            s_base = self.snap()
+            rng_base = _save_rngs()
+            g0 = len(p.glyphs)
+            p.line(text, 0.0)
+            default_y_after = float(p.y)
+            line_bbox = _box_from_glyphs(g0)
+            self.undo(s_base)
+            _restore_rngs(rng_base)
+
+            top_cy = (line_bbox[1] + line_bbox[3]) / 2.0 if line_bbox is not None else max(SAFE_Y + em * 0.5, initial_y + 0.35 * em)
+
+            # Pass 1B: Measure exact p.write ink extent & origin-to-center offsets with bit-identical RNG state
+            x_ref = W * 0.25
+            base_ref = H * 0.25
+            s_probe = self.snap()
+            rng_probe = _save_rngs()
+            g0 = len(p.glyphs)
+            p.write(text, x_ref, base_ref, p.em)
+            probe_bbox = _box_from_glyphs(g0)
+            self.undo(s_probe)
+            _restore_rngs(rng_probe)
+
+            if probe_bbox is not None:
+                ink_w = max(probe_bbox[2] - probe_bbox[0], 1.0)
+                ink_h = max(probe_bbox[3] - probe_bbox[1], 1.0)
+                dx_center = (probe_bbox[0] + probe_bbox[2]) / 2.0 - x_ref
+                dy_center = (probe_bbox[1] + probe_bbox[3]) / 2.0 - base_ref
+            else:
+                ink_w = max(float(p3_write.text_width(p, text, p.em)), em)
+                ink_h = em
+                dx_center = ink_w / 2.0
+                dy_center = -0.35 * em
+
+            half_w = ink_w / 2.0
+            half_h = ink_h / 2.0
+            anchor_left_cx, anchor_y = _clamp_center(page_left + half_w, top_cy, half_w, half_h)
+            anchor_center_cx, _ = _clamp_center((page_left + page_right) / 2.0, top_cy, half_w, half_h)
+            anchor_right_cx, _ = _clamp_center(page_right - 0.5 * em - half_w, top_cy, half_w, half_h)
+
+            if align == "left":
+                target_cx, target_cy = anchor_left_cx, anchor_y
+            elif align == "center":
+                target_cx, target_cy = anchor_center_cx, anchor_y
+            elif align == "right":
+                target_cx, target_cy = anchor_right_cx, anchor_y
+            else:
+                if isinstance(pos, dict) and "x" in pos and "y" in pos:
+                    req_x = max(0.0, min(1.0, float(pos["x"])))
+                    req_y = max(0.0, min(1.0, float(pos["y"])))
+                    target_cx, target_cy = _clamp_center(req_x * W, req_y * H, half_w, half_h)
+                else:
+                    target_cx, target_cy = anchor_right_cx, anchor_y
+
+            # Pass 2: Draw final header strokes at exact clamped target center
+            x_write = target_cx - dx_center
+            base_write = target_cy - dy_center
+            g0 = len(p.glyphs)
+            p.write(text, x_write, base_write, p.em)
+            final_bbox = _box_from_glyphs(g0)
+            if final_bbox is not None:
+                fx0, fy0, fx1, fy1 = final_bbox
+            else:
+                fx0, fy0, fx1, fy1 = target_cx - half_w, target_cy - half_h, target_cx + half_w, target_cy + half_h
+
+            # Body cursor / two-column clearance rules
+            if align in ("left", "center", "right"):
+                p.y = max(initial_y, default_y_after)
+                self.gap(0.3)
+                if getattr(p, "cols", None):
+                    p.y_top = max(p.y_top, p.y)
+            else:
+                # In custom mode, reserve top space only if placed inside the first-line header band;
+                # otherwise float freely at exact (x, y) without shifting body text.
+                if fy1 > initial_y - 0.1 * em and fy0 < initial_y + 1.5 * em and fy1 < initial_y + 2.6 * em:
+                    p.y = max(initial_y, fy1 + 0.35 * em)
+                    if getattr(p, "cols", None) and fx1 > p.cols[1][0] - 0.5 * em:
+                        p.y_top = max(p.y_top, p.y)
+
+            hbox = _norm_box(fx0, fy0, fx1, fy1)
+            anchors = {
+                "left": {"x": round(anchor_left_cx / W, 5), "y": round(anchor_y / H, 5)},
+                "center": {"x": round(anchor_center_cx / W, 5), "y": round(anchor_y / H, 5)},
+                "right": {"x": round(anchor_right_cx / W, 5), "y": round(anchor_y / H, 5)},
+            }
+            self._studio_header_meta = {
+                "headerAlign": align,
+                "headerPos": {"x": hbox["cx"], "y": hbox["cy"]},
+                "headerBox": hbox,
+                "headerAnchors": anchors,
+                "headerUsedFormFields": False,
+            }
+
+        p3_write.Doc.header = _studio_doc_header
+        p3_write.Doc._studio_header_patched = True
 
     _PATCHED = True
 

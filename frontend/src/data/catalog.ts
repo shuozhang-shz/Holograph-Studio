@@ -366,6 +366,8 @@ export const DEFAULT_RENDER_OPTIONS: RenderOptions = {
   strikeouts: 0.0,
   figureStyle: 'freehand',
   header: '李明 2024010812 理论力学',
+  headerAlign: 'right',
+  headerPos: { x: 0.84, y: 0.055 },
   pageNumbers: true,
   maxPages: null,
   seed: 42,

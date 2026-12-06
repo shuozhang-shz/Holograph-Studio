@@ -30,7 +30,7 @@ describe('HolographApiClient', () => {
       new Response(
         JSON.stringify({
           status: 'ok',
-          sidecarVersion: '0.1.0',
+          sidecarVersion: '0.1.1',
           platform: 'win32',
           python: { version: '3.12.10', executable: 'E:\\Holograph\\backend\\.venv\\Scripts\\python.exe' },
           tex: { available: true, binDir: 'E:\\Holograph\\runtime\\tinytex\\bin\\windows', version: 'XeTeX 3.14' },
@@ -314,5 +314,79 @@ describe('HolographApiClient', () => {
       sizeMb: 14.7,
       sampleChars: '电磁力学',
     });
+  });
+
+  it('sends headerAlign/headerPos in render and parses headerBox/headerAnchors + targetPath export', async () => {
+    const encoder = new TextEncoder();
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/api/v1/render')) {
+        const body = JSON.parse(String(init?.body));
+        expect(body.options.headerAlign).toBe('custom');
+        expect(body.options.headerPos).toEqual({ x: 0.25, y: 0.18 });
+        return new Response(JSON.stringify({ jobId: 'hdr_job', eventsUrl: '/api/v1/jobs/hdr_job/events' }), {
+          status: 202,
+        });
+      }
+      if (url.endsWith('/api/v1/jobs/hdr_job/events')) {
+        const stream = new ReadableStream<Uint8Array>({
+          start(c) {
+            c.enqueue(
+              encoder.encode(
+                'event: completed\ndata: {"result":{"jobId":"hdr_job","elapsedMs":900,"headerBox":{"x":0.12,"y":0.16,"w":0.26,"h":0.04,"cx":0.25,"cy":0.18},"headerAnchors":{"left":{"x":0.18,"y":0.055},"center":{"x":0.5,"y":0.055},"right":{"x":0.82,"y":0.055}},"artifacts":{"pages":[{"page":1}]}}}\n\n',
+              ),
+            );
+            c.close();
+          },
+        });
+        return new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+      }
+      if (url.endsWith('/api/v1/render/hdr_job/export')) {
+        const body = JSON.parse(String(init?.body));
+        expect(body.targetPath).toBe('D:\\Homework\\作业3_最终版.pdf');
+        expect(body.format).toBe('pdf');
+        return new Response(
+          JSON.stringify({
+            files: ['D:\\Homework\\作业3_最终版.pdf'],
+            primaryPath: 'D:\\Homework\\作业3_最终版.pdf',
+            savedDir: 'D:\\Homework',
+          }),
+          { status: 200 },
+        );
+      }
+      throw new Error(`Unexpected URL ${url}`);
+    });
+
+    const client = new HolographApiClient({
+      fetchImpl: fetchMock as unknown as typeof fetch,
+      bridge: createMockBridge(),
+    });
+
+    const rendered = await client.renderDocument({
+      title: '作业3',
+      format: 'md',
+      content: '# Test',
+      options: {
+        ...DEFAULT_RENDER_OPTIONS,
+        header: '张三 202401',
+        headerAlign: 'custom',
+        headerPos: { x: 0.25, y: 0.18 },
+      },
+    });
+
+    expect(rendered.headerBox).toEqual({ x: 0.12, y: 0.16, w: 0.26, h: 0.04, cx: 0.25, cy: 0.18 });
+    expect(rendered.headerAnchors?.center).toEqual({ x: 0.5, y: 0.055 });
+
+    const exp = await client.exportRendered(
+      'hdr_job',
+      'pdf',
+      'pdf',
+      'D:\\Homework',
+      '作业3',
+      'D:\\Homework\\作业3_最终版.pdf',
+    );
+    expect(exp.simulated).toBe(false);
+    expect(exp.primaryPath).toBe('D:\\Homework\\作业3_最终版.pdf');
+    expect(exp.savedDir).toBe('D:\\Homework');
   });
 });

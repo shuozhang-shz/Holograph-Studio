@@ -112,7 +112,7 @@ def inspect_assets(config: StudioConfig) -> dict[str, Any]:
 
 
 def _stream_download(url: str, dst: Path, jobs: JobManager, job: JobRecord, *, label: str) -> None:
-    req = urllib.request.Request(url, headers={"User-Agent": "HolographStudio/0.1.0"})
+    req = urllib.request.Request(url, headers={"User-Agent": "HolographStudio/0.1.1"})
     jobs.append_log(job, f"Downloading {url} -> {dst.name}")
     t0 = time.monotonic()
     last_emit = 0.0

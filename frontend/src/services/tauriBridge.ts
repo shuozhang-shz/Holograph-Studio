@@ -32,6 +32,7 @@ export interface PickFilesOptions {
 
 export interface SaveFileOptions {
   title?: string;
+  defaultDir?: string;
   defaultName?: string;
   filters?: FileFilterSpec[];
 }
@@ -200,6 +201,7 @@ export class TauriBridge {
     try {
       const res = await callTauriInvoke<string | null>('save_file_dialog', {
         title: options?.title ?? null,
+        defaultDir: options?.defaultDir ?? null,
         defaultName: options?.defaultName ?? null,
         filters: options?.filters ?? null,
       });
@@ -209,10 +211,10 @@ export class TauriBridge {
     }
   }
 
-  async openPathInOs(path: string): Promise<boolean> {
+  async openPathInOs(path: string, reveal = true): Promise<boolean> {
     if (!this.isDesktopRuntime()) return false;
     try {
-      await callTauriInvoke<void>('open_path_in_os', { path });
+      await callTauriInvoke<void>('open_path_in_os', { path, reveal });
       return true;
     } catch {
       return false;

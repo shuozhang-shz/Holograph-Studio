@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import shutil
@@ -25,6 +26,7 @@ VALID_STOCKS = {x["id"] for x in SCENE_OPTIONS["stocks"]}
 VALID_DEFORMS = {x["id"] for x in SCENE_OPTIONS["deforms"]}
 VALID_LIGHTS = {x["id"] for x in SCENE_OPTIONS["lights"]}
 VALID_SCAN_MODES = {x["id"] for x in SCENE_OPTIONS["scanModes"]}
+VALID_HEADER_ALIGNS = {"left", "center", "right", "custom"}
 DESK_ALIASES = {"white": "white_desk", "desk": "white_desk", "木桌": "wood", "白桌": "white_desk", "布": "cloth", "书": "book", "纸堆": "stack"}
 
 
@@ -156,6 +158,24 @@ def normalize_render_request(config: StudioConfig, payload: dict[str, Any]) -> d
     if not (0.0 <= strikeouts <= 1.0):
         raise ApiError("INVALID_REQUEST", "涂改比例需在 0.0 到 1.0 之间。")
 
+    header_align = str(opts.get("headerAlign", opts.get("header_align", "right")) or "right").strip().lower()
+    if header_align not in VALID_HEADER_ALIGNS:
+        raise ApiError("INVALID_REQUEST", f"不支持的表头位置：{header_align}，可选 left | center | right | custom。")
+
+    header_pos_raw = opts.get("headerPos", opts.get("header_pos"))
+    header_pos: dict[str, float] | None = None
+    if header_pos_raw is not None:
+        if not isinstance(header_pos_raw, dict) or "x" not in header_pos_raw or "y" not in header_pos_raw:
+            raise ApiError("INVALID_REQUEST", "headerPos 必须为包含数值 x 和 y 的对象（0.0 到 1.0）。")
+        try:
+            hx = float(header_pos_raw["x"])
+            hy = float(header_pos_raw["y"])
+        except (TypeError, ValueError):
+            raise ApiError("INVALID_REQUEST", "headerPos.x 与 headerPos.y 必须为有效数值。")
+        if not (math.isfinite(hx) and math.isfinite(hy) and 0.0 <= hx <= 1.0 and 0.0 <= hy <= 1.0):
+            raise ApiError("INVALID_REQUEST", "headerPos 坐标需在 [0.0, 1.0] 范围内。")
+        header_pos = {"x": hx, "y": hy}
+
     # Preflight runtime dependencies
     if engine == "tex":
         if not discover_pandoc(config):
@@ -196,6 +216,8 @@ def normalize_render_request(config: StudioConfig, payload: dict[str, Any]) -> d
         "messyText": messy_text,
         "messyMath": messy_math,
         "header": opts.get("header") or "",
+        "headerAlign": header_align,
+        "headerPos": header_pos,
         "pageNumbers": bool(opts.get("pageNumbers", opts.get("page_numbers", False))),
         "strikeouts": strikeouts,
         "figureStyle": figure_style,
@@ -256,6 +278,11 @@ def _build_render_result(job_id: str, raw: dict[str, Any]) -> dict[str, Any]:
         "handResolved": raw.get("handResolved"),
         "paperResolved": raw.get("paperResolved"),
         "looksRendered": looks_rendered,
+        "headerAlign": raw.get("headerAlign", "right"),
+        "headerPos": raw.get("headerPos"),
+        "headerBox": raw.get("headerBox"),
+        "headerAnchors": raw.get("headerAnchors"),
+        "headerUsedFormFields": bool(raw.get("headerUsedFormFields", False)),
         "diagnostics": raw.get("diagnostics", []),
         "warnings": warnings,
         "pages": flat_pages,
@@ -404,17 +431,31 @@ def resolve_render_artifact(config: StudioConfig, jobs: JobManager, job_id: str,
     return p, mime
 
 
+def _write_export_file(src: Path, dst: Path, *, convert_to_jpg: bool = False) -> None:
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    if convert_to_jpg:
+        from PIL import Image
+
+        with Image.open(src) as im:
+            im.convert("RGB").save(dst, format="JPEG", quality=92, optimize=True)
+        return
+    if src.resolve() != dst.resolve():
+        shutil.copy2(src, dst)
+
+
 def export_render_outputs(
     config: StudioConfig,
     jobs: JobManager,
     job_id: str,
     *,
+    target_path: str | None = None,
     target_dir: str | None = None,
+    file_name: str | None = None,
     stem: str | None = None,
     looks: list[str] | None = None,
     fmt: str | None = None,
 ) -> dict[str, Any]:
-    """Copy rendered output files to user-chosen destination directory."""
+    """Copy/save rendered output files to an exact Save As targetPath or legacy targetDir/stem."""
     job = jobs.get(job_id)
     if job is None or job.kind != "render":
         raise ApiError("JOB_NOT_FOUND", f"找不到渲染任务 {job_id}。", status_code=404)
@@ -422,47 +463,176 @@ def export_render_outputs(
         raise ApiError("INVALID_REQUEST", "渲染任务尚未完成。", status_code=409)
 
     internal = job.result.get("_internal") or {}
+    out_dir = Path(internal.get("outDir") or (config.renders_cache_dir / job_id))
     raw_files = [Path(f) for f in internal.get("rawFiles", []) if Path(f).is_file()]
-    if not raw_files:
+    page_files = internal.get("pageFiles") or {}
+    if not raw_files and not page_files:
         raise ApiError("JOB_NOT_FOUND", "没有可导出的渲染产物。", status_code=404)
 
-    dest_dir = Path(target_dir).expanduser().resolve() if target_dir else config.output_dir
-    dest_dir.mkdir(parents=True, exist_ok=True)
-    custom_stem = _safe_stem(stem) if stem else None
+    norm_fmt = str(fmt).strip().lower() if fmt else None
+    if norm_fmt == "jpeg":
+        norm_fmt = "jpg"
+    if norm_fmt not in (None, "pdf", "png", "jpg", "all"):
+        raise ApiError("INVALID_REQUEST", f"不支持的导出格式：{fmt}，可选 pdf | png | jpg | all。")
 
-    wanted_looks = set(looks) if looks else None
-    written: list[str] = []
-    for src in raw_files:
-        is_pdf = src.suffix.lower() == ".pdf"
-        if fmt == "pdf" and not is_pdf:
-            continue
-        if fmt == "png" and src.suffix.lower() != ".png":
-            continue
-        if fmt == "jpg" and src.suffix.lower() not in (".jpg", ".jpeg"):
-            continue
-        if wanted_looks is not None:
-            if is_pdf and "pdf" not in wanted_looks:
-                continue
-            if not is_pdf and not any(f"_{lk}." in src.name for lk in wanted_looks):
-                continue
-
-        if custom_stem:
-            if is_pdf:
-                dst_name = f"{custom_stem}.pdf"
-            else:
-                suffix_match = re.search(r"(_\d+_[a-z]+\.(?:png|jpg))$", src.name)
-                dst_name = f"{custom_stem}{suffix_match.group(1)}" if suffix_match else src.name
+    exact_target: Path | None = None
+    if target_path and str(target_path).strip():
+        tp = Path(str(target_path).strip()).expanduser().resolve()
+        if tp.is_dir():
+            dest_dir = tp
+            custom_stem = _safe_stem(stem) if stem else None
         else:
-            dst_name = src.name
-        dst = dest_dir / dst_name
-        shutil.copy2(src, dst)
-        written.append(str(dst))
+            dest_dir = tp.parent
+            exact_target = tp
+            custom_stem = _safe_stem(stem) if stem else (tp.stem or "document")
+            if norm_fmt is None:
+                suf = tp.suffix.lower()
+                if suf == ".pdf":
+                    norm_fmt = "pdf"
+                elif suf == ".png":
+                    norm_fmt = "png"
+                elif suf in (".jpg", ".jpeg"):
+                    norm_fmt = "jpg"
+                else:
+                    norm_fmt = "all"
+    elif file_name and str(file_name).strip():
+        dest_dir = Path(target_dir).expanduser().resolve() if target_dir else config.output_dir
+        safe_fn = Path(str(file_name).strip()).name
+        exact_target = dest_dir / safe_fn
+        custom_stem = _safe_stem(stem) if stem else (exact_target.stem or "document")
+        if norm_fmt is None:
+            suf = exact_target.suffix.lower()
+            if suf == ".pdf":
+                norm_fmt = "pdf"
+            elif suf == ".png":
+                norm_fmt = "png"
+            elif suf in (".jpg", ".jpeg"):
+                norm_fmt = "jpg"
+            else:
+                norm_fmt = "all"
+    else:
+        dest_dir = Path(target_dir).expanduser().resolve() if target_dir else config.output_dir
+        custom_stem = _safe_stem(stem) if stem else None
 
-    if not written:
-        # Fallback: copy all available raw files if format filter matched none (e.g., png export from pdf preview)
-        for src in raw_files:
-            dst = dest_dir / src.name
-            shutil.copy2(src, dst)
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    wanted_looks = {str(l).strip().lower() for l in looks if l} if looks else None
+
+    # Parse available raw artifacts into structured items: (path, kind, page_no, look_name, convert_to_jpg)
+    parsed_raw: list[tuple[Path, str, int | None, str, bool]] = []
+    for src in raw_files:
+        suf = src.suffix.lower()
+        if suf == ".pdf":
+            parsed_raw.append((src, "pdf", None, "pdf", False))
+        else:
+            m = re.search(r"_(\d+)_([a-z]+)\.(png|jpg|jpeg)$", src.name, flags=re.IGNORECASE)
+            pno = int(m.group(1)) if m else 1
+            lk = m.group(2).lower() if m else ("ipad" if suf == ".png" else "photo")
+            kind = "png" if suf == ".png" else "jpg"
+            parsed_raw.append((src, kind, pno, lk, False))
+
+    def _pdf_preview_png_items() -> list[tuple[Path, str, int | None, str, bool]]:
+        items: list[tuple[Path, str, int | None, str, bool]] = []
+        for pkey in sorted(page_files.keys(), key=lambda k: int(k)):
+            pdict = page_files[pkey] or {}
+            entry = pdict.get("pdf")
+            if entry and entry.get("file"):
+                fp = out_dir / entry["file"]
+                if fp.is_file():
+                    items.append((fp, "png", int(pkey), "pdf", False))
+        return items
+
+    selected: list[tuple[Path, str, int | None, str, bool]] = []
+    if norm_fmt == "pdf":
+        selected = [it for it in parsed_raw if it[1] == "pdf"]
+        if not selected:
+            raise ApiError("FORMAT_NOT_RENDERED", "当前渲染结果不包含矢量 PDF，请先勾选或切换到矢量 PDF 样式后再导出。", status_code=400)
+    elif norm_fmt == "png":
+        selected = [it for it in parsed_raw if it[1] == "png" and (wanted_looks is None or it[3] in wanted_looks)]
+        if not selected and (wanted_looks is None or "pdf" in wanted_looks or "ipad" in wanted_looks):
+            selected = _pdf_preview_png_items()
+        if not selected:
+            raise ApiError("FORMAT_NOT_RENDERED", "当前渲染结果没有可导出的 PNG 页面，请先渲染高清 PNG 或 PDF 后再导出。", status_code=400)
+        selected.sort(key=lambda it: (it[3], it[2] or 0))
+    elif norm_fmt == "jpg":
+        selected = [it for it in parsed_raw if it[1] == "jpg" and (wanted_looks is None or it[3] in wanted_looks)]
+        if not selected:
+            # If user requested generic JPG export (without forcing an unrendered physical look), convert PNG cleanly to JPEG
+            if wanted_looks is None or wanted_looks <= {"ipad", "pdf"}:
+                png_pool = [it for it in parsed_raw if it[1] == "png"] or _pdf_preview_png_items()
+                selected = [(it[0], "jpg", it[2], it[3], True) for it in png_pool]
+            if not selected:
+                raise ApiError("FORMAT_NOT_RENDERED", "当前渲染结果未包含所选 JPG 样式（如纸质照片 / 扫描件），请切换样式重新渲染后再导出。", status_code=400)
+        selected.sort(key=lambda it: (it[3], it[2] or 0))
+    else:
+        # "all" or None
+        selected = [it for it in parsed_raw if wanted_looks is None or it[3] in wanted_looks]
+        if not selected:
+            selected = list(parsed_raw)
+
+    written: list[str] = []
+    if exact_target is not None:
+        base_stem = exact_target.stem or "document"
+        if norm_fmt in ("pdf", "png", "jpg") and len(selected) == 1:
+            src, _kind, _pno, _lk, conv = selected[0]
+            dst = exact_target
+            if not dst.suffix:
+                dst = dst.with_suffix(".pdf" if norm_fmt == "pdf" else ".png" if norm_fmt == "png" else ".jpg")
+            _write_export_file(src, dst, convert_to_jpg=conv)
+            written.append(str(dst))
+        elif norm_fmt in ("png", "jpg") and len(selected) > 1:
+            ext = exact_target.suffix.lower() if exact_target.suffix.lower() in (".png", ".jpg", ".jpeg") else (".png" if norm_fmt == "png" else ".jpg")
+            distinct_looks = {it[3] for it in selected}
+            for idx, (src, _kind, pno, lk, conv) in enumerate(selected, start=1):
+                num = pno if pno is not None else idx
+                dst_name = f"{base_stem}_{num}{ext}" if len(distinct_looks) == 1 else f"{base_stem}_{lk}_{num}{ext}"
+                dst = dest_dir / dst_name
+                _write_export_file(src, dst, convert_to_jpg=conv)
+                written.append(str(dst))
+        else:
+            # Multi-format "all" Save As: <stem>.pdf + <stem>_p<n>.png + <stem>_<look>_p<n>.jpg
+            img_looks_by_kind: dict[str, set[str]] = {}
+            for _src, kind, _pno, lk, _conv in selected:
+                if kind != "pdf":
+                    img_looks_by_kind.setdefault(kind, set()).add(lk)
+            for idx, (src, kind, pno, lk, conv) in enumerate(selected, start=1):
+                if kind == "pdf":
+                    dst_name = f"{base_stem}.pdf"
+                else:
+                    num = pno if pno is not None else idx
+                    ext = ".jpg" if (conv or src.suffix.lower() in (".jpg", ".jpeg")) else ".png"
+                    if len(img_looks_by_kind.get(kind, set())) == 1 and lk in ("ipad", "pdf"):
+                        dst_name = f"{base_stem}_p{num}{ext}"
+                    else:
+                        dst_name = f"{base_stem}_{lk}_p{num}{ext}"
+                dst = dest_dir / dst_name
+                _write_export_file(src, dst, convert_to_jpg=conv)
+                written.append(str(dst))
+    else:
+        for src, kind, _pno, _lk, conv in selected:
+            if custom_stem:
+                if kind == "pdf":
+                    dst_name = f"{custom_stem}.pdf"
+                else:
+                    suffix_match = re.search(r"(_\d+_[a-z]+\.(?:png|jpg|jpeg))$", src.name, flags=re.IGNORECASE)
+                    if suffix_match:
+                        dst_name = f"{custom_stem}{suffix_match.group(1)}"
+                        if conv:
+                            dst_name = str(Path(dst_name).with_suffix(".jpg"))
+                    else:
+                        dst_name = str(Path(src.name).with_suffix(".jpg")) if conv else src.name
+            else:
+                dst_name = str(Path(src.name).with_suffix(".jpg")) if conv else src.name
+            dst = dest_dir / dst_name
+            _write_export_file(src, dst, convert_to_jpg=conv)
             written.append(str(dst))
 
-    return {"writtenFiles": written, "files": written, "targetDir": str(dest_dir)}
+    primary_path = written[0] if written else str(dest_dir)
+    saved_dir = str(Path(primary_path).parent) if written else str(dest_dir)
+    return {
+        "files": written,
+        "writtenFiles": written,
+        "primaryPath": primary_path,
+        "savedDir": saved_dir,
+        "targetDir": saved_dir,
+        "count": len(written),
+    }

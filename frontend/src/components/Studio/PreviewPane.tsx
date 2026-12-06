@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ChevronLeft,
@@ -6,12 +6,14 @@ import {
   Download,
   FileImage,
   FileText,
+  FolderArchive,
+  GripHorizontal,
+  Info,
   Maximize2,
   Minimize2,
   Square,
   ZoomIn,
   ZoomOut,
-  Info,
 } from 'lucide-react';
 import {
   DESK_OPTIONS,
@@ -20,6 +22,13 @@ import {
   resolveInkHex,
 } from '../../data/catalog';
 import { useStudio } from '../../state/StudioContext';
+import type { ExportFormat, HeaderPosition, PaperTemplate } from '../../types/holograph';
+import {
+  clampHeaderPosition,
+  resolveHeaderOverlayBox,
+  snapHeaderPosition,
+  type SnapGuide,
+} from './headerGeometry';
 
 interface ParsedLine {
   kind: 'heading' | 'math' | 'tikz' | 'text';
@@ -75,13 +84,19 @@ function parsePreviewLines(markdown: string): ParsedLine[] {
   return out;
 }
 
-function paperBackgroundCss(paperId: string, paperList: import('../../types/holograph').PaperTemplate[]): React.CSSProperties {
+function paperBackgroundCss(paperId: string, paperList: PaperTemplate[]): React.CSSProperties {
   const tpl = paperList.find((p) => p.id === paperId) ?? paperList[0];
   const base: React.CSSProperties = {
     backgroundColor: tpl.bgHex,
   };
 
-  if (tpl.pattern === 'ruled' || tpl.pattern === 'two_column' || tpl.pattern === 'answer_sheet' || tpl.pattern === 'lab_report' || tpl.pattern === 'cornell') {
+  if (
+    tpl.pattern === 'ruled' ||
+    tpl.pattern === 'two_column' ||
+    tpl.pattern === 'answer_sheet' ||
+    tpl.pattern === 'lab_report' ||
+    tpl.pattern === 'cornell'
+  ) {
     base.backgroundImage = `repeating-linear-gradient(to bottom, transparent 0px, transparent 27px, ${tpl.ruleHex} 27px, ${tpl.ruleHex} 28px)`;
     base.backgroundPosition = '0 54px';
   } else if (tpl.pattern === 'grid' || tpl.pattern === 'engineering') {
@@ -97,6 +112,17 @@ function paperBackgroundCss(paperId: string, paperList: import('../../types/holo
   return base;
 }
 
+interface DragSession {
+  pointerId: number;
+  startClientX: number;
+  startClientY: number;
+  startAnchor: HeaderPosition;
+  latestPos: HeaderPosition;
+  moved: boolean;
+  frameWidth: number;
+  frameHeight: number;
+}
+
 export const PreviewPane: React.FC = () => {
   const {
     t,
@@ -105,12 +131,15 @@ export const PreviewPane: React.FC = () => {
     papers,
     options,
     updateOptions,
+    headerBox,
+    headerAnchors,
     renderedPages,
     renderMode,
     isRendering,
     renderProgress,
     renderStageLabel,
     lastRenderDuration,
+    triggerRender,
     cancelRender,
     quickExportActive,
     health,
@@ -119,6 +148,11 @@ export const PreviewPane: React.FC = () => {
   const [zoom, setZoom] = useState(1.0);
   const [currentPage, setCurrentPage] = useState(1);
   const [exportOpen, setExportOpen] = useState(false);
+
+  const paperFrameRef = useRef<HTMLDivElement>(null);
+  const dragSessionRef = useRef<DragSession | null>(null);
+  const [dragPos, setDragPos] = useState<HeaderPosition | null>(null);
+  const [activeGuides, setActiveGuides] = useState<SnapGuide[]>([]);
 
   const paperTpl = useMemo(
     () => papers.find((p) => p.id === options.paper) ?? papers[0],
@@ -146,6 +180,8 @@ export const PreviewPane: React.FC = () => {
   const activeLivePage = renderMode === 'live' ? renderedPages[safePage - 1] : undefined;
   const isPhotoLook = options.look === 'photo' || options.look === 'scan' || options.look === 'scanapp';
   const inkHex = resolveInkHex(options.ink, options.paper);
+  const hasHeaderOnPage1 = safePage === 1 && options.header.trim().length > 0;
+  const isDraggingHeader = dragPos !== null;
 
   const sheetFilter = useMemo(() => {
     if (options.look === 'scanapp') {
@@ -162,7 +198,103 @@ export const PreviewPane: React.FC = () => {
     return 'none';
   }, [options.look, options.scanMode, options.light]);
 
-  const handleExport = async (fmt: 'pdf' | 'png' | 'jpg') => {
+  const effectiveHeaderPos = dragPos ?? (options.headerAlign === 'custom' ? options.headerPos : headerAnchors[options.headerAlign]);
+
+  const overlayBox = useMemo(
+    () =>
+      resolveHeaderOverlayBox(
+        options.header,
+        isDraggingHeader ? 'custom' : options.headerAlign,
+        effectiveHeaderPos,
+        headerBox,
+        headerAnchors,
+        isDraggingHeader,
+      ),
+    [options.header, isDraggingHeader, options.headerAlign, effectiveHeaderPos, headerBox, headerAnchors],
+  );
+
+  const handleHeaderPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || !paperFrameRef.current) return;
+    e.preventDefault();
+    e.stopPropagation();
+
+    const rect = paperFrameRef.current.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+
+    const currentCenter: HeaderPosition =
+      overlayBox.cx !== undefined && overlayBox.cy !== undefined
+        ? { x: overlayBox.cx, y: overlayBox.cy }
+        : {
+            x: overlayBox.x + overlayBox.w * 0.5,
+            y: overlayBox.y + overlayBox.h * 0.5,
+          };
+    const clampedStart = clampHeaderPosition(currentCenter);
+
+    dragSessionRef.current = {
+      pointerId: e.pointerId,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      startAnchor: clampedStart,
+      latestPos: clampedStart,
+      moved: false,
+      frameWidth: rect.width,
+      frameHeight: rect.height,
+    };
+    setDragPos(clampedStart);
+    setActiveGuides([]);
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
+  const handleHeaderPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const sess = dragSessionRef.current;
+    if (!sess || sess.pointerId !== e.pointerId) return;
+    e.preventDefault();
+
+    const dxPx = e.clientX - sess.startClientX;
+    const dyPx = e.clientY - sess.startClientY;
+    if (!sess.moved && Math.hypot(dxPx, dyPx) < 3) {
+      return;
+    }
+    sess.moved = true;
+
+    const dxNorm = dxPx / sess.frameWidth;
+    const dyNorm = dyPx / sess.frameHeight;
+    const raw: HeaderPosition = {
+      x: sess.startAnchor.x + dxNorm,
+      y: sess.startAnchor.y + dyNorm,
+    };
+    const snapped = snapHeaderPosition(raw, headerAnchors, 0.015);
+    sess.latestPos = snapped.pos;
+    setDragPos(snapped.pos);
+    setActiveGuides(snapped.guides);
+  };
+
+  const finishHeaderDrag = (e: React.PointerEvent<HTMLDivElement>, cancelled: boolean) => {
+    const sess = dragSessionRef.current;
+    if (!sess || sess.pointerId !== e.pointerId) return;
+    dragSessionRef.current = null;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+
+    const finalPos = sess.latestPos;
+    const didMove = sess.moved;
+    setDragPos(null);
+    setActiveGuides([]);
+
+    if (cancelled || !didMove) return;
+
+    const nextPatch = {
+      headerAlign: 'custom' as const,
+      headerPos: finalPos,
+    };
+    updateOptions(nextPatch);
+    if (health?.connection === 'live') {
+      void triggerRender(nextPatch);
+    }
+  };
+
+  const handleExport = async (fmt: ExportFormat) => {
     setExportOpen(false);
     await quickExportActive(fmt);
   };
@@ -176,6 +308,19 @@ export const PreviewPane: React.FC = () => {
       shiftY: frac * scale * 2.2,
     };
   };
+
+  const snapLabelFor = (k: SnapGuide['labelKey']) => {
+    if (k === 'left') return t.preview.snapLeft;
+    if (k === 'center') return t.preview.snapCenter;
+    if (k === 'right') return t.preview.snapRight;
+    return t.preview.snapTop;
+  };
+
+  const simHeaderAlign = isDraggingHeader ? 'custom' : options.headerAlign;
+  const simHeaderUsesAbsolute =
+    hasHeaderOnPage1 &&
+    ((paperTpl.pattern !== 'answer_sheet' && paperTpl.pattern !== 'lab_report') ||
+      simHeaderAlign !== 'right');
 
   return (
     <section className="preview-pane">
@@ -285,6 +430,10 @@ export const PreviewPane: React.FC = () => {
                   <FileImage size={14} />
                   <span>{t.preview.exportJpg}</span>
                 </button>
+                <button type="button" className="dropdown-item" onClick={() => void handleExport('all')}>
+                  <FolderArchive size={14} />
+                  <span>{t.preview.exportAll}</span>
+                </button>
               </div>
             )}
           </div>
@@ -322,259 +471,340 @@ export const PreviewPane: React.FC = () => {
             boxShadow: options.look === 'photo' && !activeLivePage?.url ? 'var(--shadow-md)' : 'none',
           }}
         >
-          {activeLivePage?.url ? (
-            <img
-              src={activeLivePage.url}
-              alt={`Rendered page ${safePage}`}
-              className="paper-sheet"
-              style={{
-                width:
-                  zoom > 1
-                    ? `${Math.round(560 * zoom)}px`
-                    : zoom < 1
-                      ? `min(${Math.round(560 * zoom)}px, ${Math.round(100 * zoom)}%)`
-                      : 'min(560px, 100%)',
-                maxWidth: zoom > 1 ? 'none' : '100%',
-              }}
-            />
-          ) : (
-            <div
-              className={`paper-sheet ${options.look === 'photo' ? `deform-${options.deform}` : ''}`}
-              style={{
-                ...paperBackgroundCss(paperTpl.id, papers),
-                width:
-                  zoom > 1
-                    ? `${Math.round(560 * zoom)}px`
-                    : zoom < 1
-                      ? `min(${Math.round(560 * zoom)}px, ${Math.round(100 * zoom)}%)`
-                      : 'min(560px, 100%)',
-                maxWidth: zoom > 1 ? 'none' : '100%',
-                transform: options.look === 'photo' ? 'rotate(-0.6deg)' : 'none',
-                filter: sheetFilter,
-                color: inkHex,
-                opacity: options.pen === 'pencil' ? 0.82 : 0.96,
-              }}
-            >
-              {/* Margin Line */}
-              {paperTpl.marginHex && (
-                <div
-                  style={{
-                    position: 'absolute',
-                    top: 0,
-                    bottom: 0,
-                    left: paperTpl.pattern === 'cornell' ? 142 : 66,
-                    width: 1.5,
-                    background: paperTpl.marginHex,
-                    opacity: 0.75,
-                    pointerEvents: 'none',
-                  }}
-                />
-              )}
-
-              {/* Answer Sheet / Lab Report Printed Header */}
-              {(paperTpl.pattern === 'answer_sheet' || paperTpl.pattern === 'lab_report') && (
-                <div
-                  style={{
-                    padding: '16px 36px 8px',
-                    borderBottom: `1.5px solid ${paperTpl.ruleHex}`,
-                    fontSize: 11,
-                    color: '#6b7280',
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'baseline',
-                  }}
-                >
-                  <span style={{ fontWeight: 600, letterSpacing: '0.2em' }}>
-                    {paperTpl.pattern === 'lab_report' ? '实 验 报 告' : '作 业 纸'}
-                  </span>
-                  <span style={{ fontFamily: 'var(--font-hand-zh)', color: inkHex, fontSize: 13 }}>
-                    {options.header || '姓名 ______ 学号 ________'}
-                  </span>
-                </div>
-              )}
-
-              {/* Standard Header on Page 1 */}
-              {safePage === 1 &&
-                options.header.trim() &&
-                paperTpl.pattern !== 'answer_sheet' &&
-                paperTpl.pattern !== 'lab_report' && (
+          <div className="paper-frame-wrapper" ref={paperFrameRef}>
+            {activeLivePage?.url ? (
+              <img
+                src={activeLivePage.url}
+                alt={`Rendered page ${safePage}`}
+                className="paper-sheet"
+                draggable={false}
+                style={{
+                  width:
+                    zoom > 1
+                      ? `${Math.round(560 * zoom)}px`
+                      : zoom < 1
+                        ? `min(${Math.round(560 * zoom)}px, ${Math.round(100 * zoom)}%)`
+                        : 'min(560px, 100%)',
+                  maxWidth: zoom > 1 ? 'none' : '100%',
+                }}
+              />
+            ) : (
+              <div
+                className={`paper-sheet ${options.look === 'photo' ? `deform-${options.deform}` : ''}`}
+                style={{
+                  ...paperBackgroundCss(paperTpl.id, papers),
+                  width:
+                    zoom > 1
+                      ? `${Math.round(560 * zoom)}px`
+                      : zoom < 1
+                        ? `min(${Math.round(560 * zoom)}px, ${Math.round(100 * zoom)}%)`
+                        : 'min(560px, 100%)',
+                  maxWidth: zoom > 1 ? 'none' : '100%',
+                  transform: options.look === 'photo' ? 'rotate(-0.6deg)' : 'none',
+                  filter: sheetFilter,
+                  color: inkHex,
+                  opacity: options.pen === 'pencil' ? 0.82 : 0.96,
+                }}
+              >
+                {/* Margin Line */}
+                {paperTpl.marginHex && (
                   <div
                     style={{
-                      padding: '20px 42px 0',
-                      textAlign: 'right',
+                      position: 'absolute',
+                      top: 0,
+                      bottom: 0,
+                      left: paperTpl.pattern === 'cornell' ? 142 : 66,
+                      width: 1.5,
+                      background: paperTpl.marginHex,
+                      opacity: 0.75,
+                      pointerEvents: 'none',
+                    }}
+                  />
+                )}
+
+                {/* Answer Sheet / Lab Report Printed Header */}
+                {(paperTpl.pattern === 'answer_sheet' || paperTpl.pattern === 'lab_report') && (
+                  <div
+                    style={{
+                      padding: '16px 36px 8px',
+                      borderBottom: `1.5px solid ${paperTpl.ruleHex}`,
+                      fontSize: 11,
+                      color: '#6b7280',
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'baseline',
+                    }}
+                  >
+                    <span style={{ fontWeight: 600, letterSpacing: '0.2em' }}>
+                      {paperTpl.pattern === 'lab_report' ? '实 验 报 告' : '作 业 纸'}
+                    </span>
+                    <span style={{ fontFamily: 'var(--font-hand-zh)', color: inkHex, fontSize: 13 }}>
+                      {options.header || '姓名 ______ 学号 ________'}
+                    </span>
+                  </div>
+                )}
+
+                {/* Standard Positioned Header on Page 1 (Offline Simulation) */}
+                {simHeaderUsesAbsolute && (
+                  <div
+                    style={{
+                      position: 'absolute',
+                      left:
+                        simHeaderAlign === 'custom'
+                          ? `${effectiveHeaderPos.x * 100}%`
+                          : simHeaderAlign === 'left'
+                            ? '7%'
+                            : simHeaderAlign === 'center'
+                              ? '50%'
+                              : 'auto',
+                      right: simHeaderAlign === 'right' ? '7%' : 'auto',
+                      top:
+                        simHeaderAlign === 'custom'
+                          ? `${effectiveHeaderPos.y * 100}%`
+                          : `${headerAnchors[simHeaderAlign].y * 100}%`,
+                      transform:
+                        simHeaderAlign === 'custom'
+                          ? `translate(-50%, -50%) skewX(${presetInfo?.slantDeg ?? -1.5}deg)`
+                          : simHeaderAlign === 'center'
+                            ? `translate(-50%, -50%) skewX(${presetInfo?.slantDeg ?? -1.5}deg)`
+                            : `translateY(-50%) skewX(${presetInfo?.slantDeg ?? -1.5}deg)`,
                       fontFamily: 'var(--font-hand-zh)',
                       fontSize: 13.5,
-                      opacity: 0.88,
-                      transform: `skewX(${presetInfo?.slantDeg ?? -1.5}deg)`,
+                      opacity: 0.9,
+                      whiteSpace: 'nowrap',
+                      pointerEvents: 'none',
+                      zIndex: 3,
                     }}
                   >
                     {options.header}
                   </div>
                 )}
 
-              {/* Simulated Handwritten Body */}
-              <div
-                style={{
-                  padding:
-                    paperTpl.pattern === 'cornell'
-                      ? '28px 34px 48px 158px'
-                      : paperTpl.marginHex
-                        ? '28px 38px 48px 80px'
-                        : '28px 42px 48px',
-                  fontFamily: 'var(--font-hand-zh)',
-                  fontSize:
-                    options.hand === 'preset:big'
-                      ? 17.5
-                      : options.hand === 'preset:small'
-                        ? 13.5
-                        : 15.5,
-                  fontWeight: Math.min(700, Math.round((presetInfo?.weight ?? 450) * (0.85 + options.penWidth * 0.15))),
-                  letterSpacing: `${presetInfo?.letterSpacing ?? 0.02}em`,
-                  lineHeight: '28px',
-                }}
-              >
-                {visibleLines.map((ln, idx) => {
-                  const j = messyJitter(idx);
-                  const slant = presetInfo?.slantDeg ?? -2;
-                  if (ln.kind === 'heading') {
+                {/* Simulated Handwritten Body */}
+                <div
+                  style={{
+                    padding:
+                      paperTpl.pattern === 'cornell'
+                        ? '48px 34px 48px 158px'
+                        : paperTpl.marginHex
+                          ? '48px 38px 48px 80px'
+                          : '48px 42px 48px',
+                    fontFamily: 'var(--font-hand-zh)',
+                    fontSize:
+                      options.hand === 'preset:big'
+                        ? 17.5
+                        : options.hand === 'preset:small'
+                          ? 13.5
+                          : 15.5,
+                    fontWeight: Math.min(700, Math.round((presetInfo?.weight ?? 450) * (0.85 + options.penWidth * 0.15))),
+                    letterSpacing: `${presetInfo?.letterSpacing ?? 0.02}em`,
+                    lineHeight: '28px',
+                  }}
+                >
+                  {visibleLines.map((ln, idx) => {
+                    const j = messyJitter(idx);
+                    const slant = presetInfo?.slantDeg ?? -2;
+                    if (ln.kind === 'heading') {
+                      return (
+                        <div
+                          key={idx}
+                          style={{
+                            fontSize: '1.22em',
+                            fontWeight: 600,
+                            marginBottom: 10,
+                            transform: `skewX(${slant}deg) rotate(${j.rot * 0.5}deg)`,
+                          }}
+                        >
+                          {ln.text}
+                        </div>
+                      );
+                    }
+                    if (ln.kind === 'tikz') {
+                      return (
+                        <div
+                          key={idx}
+                          style={{
+                            margin: '12px 0 14px',
+                            padding: '12px 14px',
+                            borderRadius: 6,
+                            border: `1.5px ${options.figureStyle === 'ruler' ? 'solid' : 'dashed'} ${inkHex}66`,
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 12,
+                          }}
+                        >
+                          <svg width="160" height="72" viewBox="0 0 160 72" fill="none">
+                            <path
+                              d={
+                                options.figureStyle === 'ruler'
+                                  ? 'M 14 60 L 130 60 L 130 14 Z'
+                                  : 'M 14 60 Q 72 58 130 61 Q 129 37 130 14 Q 70 38 14 60'
+                              }
+                              stroke={inkHex}
+                              strokeWidth={1.6 * options.penWidth}
+                              strokeLinecap="round"
+                            />
+                            <rect
+                              x="64"
+                              y="26"
+                              width="24"
+                              height="14"
+                              transform="rotate(-22 76 33)"
+                              stroke={inkHex}
+                              strokeWidth={1.4 * options.penWidth}
+                            />
+                            <path
+                              d="M 76 32 L 76 58 M 72 52 L 76 58 L 80 52"
+                              stroke={inkHex}
+                              strokeWidth={1.4 * options.penWidth}
+                              strokeLinecap="round"
+                            />
+                          </svg>
+                          <div style={{ fontSize: 12, opacity: 0.8 }}>
+                            <div>{ln.text.toUpperCase()} Vector → Hand Strokes</div>
+                            <div style={{ fontSize: 11, opacity: 0.7 }}>
+                              {options.figureStyle === 'ruler' ? 'Ruler Straight Mode' : 'Freehand Stroke Mode'}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    }
+                    if (ln.kind === 'math') {
+                      return (
+                        <div
+                          key={idx}
+                          style={{
+                            margin: '8px 0 12px',
+                            padding: '4px 14px',
+                            fontStyle: 'italic',
+                            fontSize: '0.96em',
+                            transform: `skewX(${slant - 2}deg) translateY(${j.shiftY}px)`,
+                            wordBreak: 'break-word',
+                          }}
+                        >
+                          {ln.text.replace(
+                            /\\(frac|dfrac|sqrt|partial|int|sum|cdot|quad|qquad|Rightarrow|approx|in|neq|dots|sin|cos|theta|lambda|sigma|mu|pi|Phi|xi|square)/g,
+                            (_, cmd: string) => {
+                              const sym: Record<string, string> = {
+                                theta: 'θ',
+                                lambda: 'λ',
+                                sigma: 'σ',
+                                mu: 'μ',
+                                pi: 'π',
+                                Phi: 'Φ',
+                                xi: 'ξ',
+                                partial: '∂',
+                                int: '∫',
+                                sum: '∑',
+                                cdot: '·',
+                                Rightarrow: '⇒',
+                                approx: '≈',
+                                in: '∈',
+                                neq: '≠',
+                                dots: '…',
+                                square: '□',
+                                quad: '  ',
+                                qquad: '   ',
+                              };
+                              return sym[cmd] ?? cmd;
+                            },
+                          )}
+                        </div>
+                      );
+                    }
                     return (
                       <div
                         key={idx}
                         style={{
-                          fontSize: '1.22em',
-                          fontWeight: 600,
-                          marginBottom: 10,
-                          transform: `skewX(${slant}deg) rotate(${j.rot * 0.5}deg)`,
+                          marginBottom: 4,
+                          transform: `skewX(${slant}deg) translateY(${j.shiftY}px) rotate(${j.rot}deg)`,
                         }}
                       >
                         {ln.text}
                       </div>
                     );
-                  }
-                  if (ln.kind === 'tikz') {
-                    return (
-                      <div
-                        key={idx}
-                        style={{
-                          margin: '12px 0 14px',
-                          padding: '12px 14px',
-                          borderRadius: 6,
-                          border: `1.5px ${options.figureStyle === 'ruler' ? 'solid' : 'dashed'} ${inkHex}66`,
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          gap: 12,
-                        }}
-                      >
-                        <svg width="160" height="72" viewBox="0 0 160 72" fill="none">
-                          <path
-                            d={
-                              options.figureStyle === 'ruler'
-                                ? 'M 14 60 L 130 60 L 130 14 Z'
-                                : 'M 14 60 Q 72 58 130 61 Q 129 37 130 14 Q 70 38 14 60'
-                            }
-                            stroke={inkHex}
-                            strokeWidth={1.6 * options.penWidth}
-                            strokeLinecap="round"
-                          />
-                          <rect
-                            x="64"
-                            y="26"
-                            width="24"
-                            height="14"
-                            transform="rotate(-22 76 33)"
-                            stroke={inkHex}
-                            strokeWidth={1.4 * options.penWidth}
-                          />
-                          <path
-                            d="M 76 32 L 76 58 M 72 52 L 76 58 L 80 52"
-                            stroke={inkHex}
-                            strokeWidth={1.4 * options.penWidth}
-                            strokeLinecap="round"
-                          />
-                        </svg>
-                        <div style={{ fontSize: 12, opacity: 0.8 }}>
-                          <div>{ln.text.toUpperCase()} Vector → Hand Strokes</div>
-                          <div style={{ fontSize: 11, opacity: 0.7 }}>
-                            {options.figureStyle === 'ruler' ? 'Ruler Straight Mode' : 'Freehand Stroke Mode'}
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  }
-                  if (ln.kind === 'math') {
-                    return (
-                      <div
-                        key={idx}
-                        style={{
-                          margin: '8px 0 12px',
-                          padding: '4px 14px',
-                          fontStyle: 'italic',
-                          fontSize: '0.96em',
-                          transform: `skewX(${slant - 2}deg) translateY(${j.shiftY}px)`,
-                          wordBreak: 'break-word',
-                        }}
-                      >
-                        {ln.text.replace(/\\(frac|dfrac|sqrt|partial|int|sum|cdot|quad|qquad|Rightarrow|approx|in|neq|dots|sin|cos|theta|lambda|sigma|mu|pi|Phi|xi|square)/g, (_, cmd: string) => {
-                          const sym: Record<string, string> = {
-                            theta: 'θ',
-                            lambda: 'λ',
-                            sigma: 'σ',
-                            mu: 'μ',
-                            pi: 'π',
-                            Phi: 'Φ',
-                            xi: 'ξ',
-                            partial: '∂',
-                            int: '∫',
-                            sum: '∑',
-                            cdot: '·',
-                            Rightarrow: '⇒',
-                            approx: '≈',
-                            in: '∈',
-                            neq: '≠',
-                            dots: '…',
-                            square: '□',
-                            quad: '  ',
-                            qquad: '   ',
-                          };
-                          return sym[cmd] ?? cmd;
-                        })}
-                      </div>
-                    );
-                  }
-                  return (
-                    <div
-                      key={idx}
-                      style={{
-                        marginBottom: 4,
-                        transform: `skewX(${slant}deg) translateY(${j.shiftY}px) rotate(${j.rot}deg)`,
-                      }}
-                    >
-                      {ln.text}
-                    </div>
-                  );
-                })}
-              </div>
-
-              {/* Page Number */}
-              {options.pageNumbers && (
-                <div
-                  style={{
-                    position: 'absolute',
-                    bottom: 16,
-                    left: 0,
-                    right: 0,
-                    textAlign: 'center',
-                    fontFamily: 'var(--font-hand-zh)',
-                    fontSize: 12.5,
-                    opacity: 0.72,
-                  }}
-                >
-                  - {safePage} -
+                  })}
                 </div>
-              )}
-            </div>
-          )}
+
+                {/* Page Number */}
+                {options.pageNumbers && (
+                  <div
+                    style={{
+                      position: 'absolute',
+                      bottom: 16,
+                      left: 0,
+                      right: 0,
+                      textAlign: 'center',
+                      fontFamily: 'var(--font-hand-zh)',
+                      fontSize: 12.5,
+                      opacity: 0.72,
+                    }}
+                  >
+                    - {safePage} -
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Keynote-style Interactive Page-1 Draggable Header Overlay */}
+            {hasHeaderOnPage1 && (
+              <div className="header-drag-layer" aria-label={t.preview.dragHeaderPill}>
+                {isDraggingHeader &&
+                  activeGuides.map((g, idx) =>
+                    g.axis === 'x' ? (
+                      <div
+                        key={`gx-${idx}`}
+                        className="snap-guide-v"
+                        style={{ left: `${g.pos * 100}%` }}
+                      >
+                        <span className="snap-guide-tag" style={{ top: 8, left: 4 }}>
+                          {snapLabelFor(g.labelKey)}
+                        </span>
+                      </div>
+                    ) : (
+                      <div
+                        key={`gy-${idx}`}
+                        className="snap-guide-h"
+                        style={{ top: `${g.pos * 100}%` }}
+                      >
+                        <span className="snap-guide-tag" style={{ left: 8, top: 4 }}>
+                          {snapLabelFor(g.labelKey)}
+                        </span>
+                      </div>
+                    ),
+                  )}
+
+                <div
+                  role="button"
+                  tabIndex={0}
+                  className={`header-drag-box ${isDraggingHeader ? 'dragging' : ''} ${
+                    overlayBox.y < 0.06 ? 'near-top' : ''
+                  }`}
+                  style={{
+                    left: `${overlayBox.x * 100}%`,
+                    top: `${overlayBox.y * 100}%`,
+                    width: `${overlayBox.w * 100}%`,
+                    height: `${overlayBox.h * 100}%`,
+                  }}
+                  title={t.inspector.headerDragHint}
+                  onPointerDown={handleHeaderPointerDown}
+                  onPointerMove={handleHeaderPointerMove}
+                  onPointerUp={(e) => finishHeaderDrag(e, false)}
+                  onPointerCancel={(e) => finishHeaderDrag(e, true)}
+                >
+                  <span className="header-drag-pill">
+                    <GripHorizontal size={11} />
+                    <span>
+                      {isDraggingHeader
+                        ? `X ${Math.round(effectiveHeaderPos.x * 100)}% · Y ${Math.round(effectiveHeaderPos.y * 100)}%`
+                        : t.preview.dragHeaderPill}
+                    </span>
+                  </span>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 

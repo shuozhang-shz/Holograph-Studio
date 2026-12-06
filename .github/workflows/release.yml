@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag to attach artifacts to (e.g. v0.1.0)'
+        description: 'Release tag to attach artifacts to (e.g. v0.1.1)'
         required: false
-        default: 'v0.1.0'
+        default: 'v0.1.1'
         type: string
       platforms:
         description: 'Target platforms to build'
@@ -84,26 +84,36 @@ jobs:
           & powershell.exe @argsList
 
       - name: Build Tauri 2 Windows NSIS installer
-        uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          projectPath: .
-          args: --target x86_64-pc-windows-msvc --bundles nsis
+        shell: pwsh
+        run: |
+          npx --yes @tauri-apps/cli@2 build --target x86_64-pc-windows-msvc --bundles nsis
+          Get-ChildItem "src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe" | ForEach-Object {
+            $sha = (Get-FileHash -Path $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            Write-Host "SHA256 ($($_.Name)): $sha ($($_.Length) bytes)"
+          }
 
       - name: Upload Windows installer to GitHub Release
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
-          $files = Get-ChildItem "src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe" | Select-Object -ExpandProperty FullName
+          $files = Get-ChildItem "src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe"
           if (-not $files) { throw "No NSIS .exe produced" }
           gh release view "$env:RELEASE_TAG" 2>$null
           if ($LASTEXITCODE -ne 0) {
             gh release create "$env:RELEASE_TAG" --title "Holograph Studio $env:RELEASE_TAG" --draft --generate-notes
           }
-          gh release upload "$env:RELEASE_TAG" @files --clobber
+          $existingNames = @(gh release view "$env:RELEASE_TAG" --json assets --jq '.assets[].name' 2>$null)
+          foreach ($file in $files) {
+            $ghName = $file.Name -replace ' ', '.'
+            if ($env:EVENT_NAME -eq 'push' -and ($existingNames -contains $ghName -or $existingNames -contains $file.Name)) {
+              Write-Host "Release $env:RELEASE_TAG already has verified asset $ghName; keeping existing release asset (CI build archived in workflow artifacts)."
+            } else {
+              gh release upload "$env:RELEASE_TAG" $file.FullName --clobber
+            }
+          }
 
       - name: Upload Windows artifact backup
         uses: actions/upload-artifact@v4
@@ -219,6 +229,7 @@ jobs:
           hdiutil create -volname "Holograph Studio" -srcfolder "$DMG_STAGE" -ov -format UDZO "$DMG_OUT"
           rm -rf "$DMG_STAGE"
           ls -lh "$DMG_OUT"
+          shasum -a 256 "$DMG_OUT"
 
       - name: Upload macOS DMG to GitHub Release
         if: github.event_name != 'workflow_dispatch' || inputs.platforms != 'macos-x64-only' || matrix.label == 'x64'

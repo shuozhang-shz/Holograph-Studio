@@ -197,31 +197,99 @@ pub async fn pick_files(
     .map_err(|e| format!("File dialog task failed: {e}"))?
 }
 
+fn resolve_existing_dir(primary: Option<&str>, fallback: Option<&str>) -> Option<PathBuf> {
+    for cand in [primary, fallback].into_iter().flatten() {
+        let trimmed = cand.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let mut cur = PathBuf::from(trimmed);
+        if cur.is_file() {
+            if let Some(parent) = cur.parent() {
+                if parent.is_dir() {
+                    return Some(parent.to_path_buf());
+                }
+            }
+        }
+        if cur.is_dir() {
+            return Some(cur);
+        }
+        // Walk up to nearest existing ancestor directory (e.g., if outputDir not created yet)
+        while let Some(parent) = cur.parent() {
+            if parent.is_dir() {
+                return Some(parent.to_path_buf());
+            }
+            cur = parent.to_path_buf();
+        }
+    }
+    None
+}
+
+fn sanitize_default_file_name(raw: &str) -> Option<String> {
+    let cleaned: String = raw
+        .trim()
+        .chars()
+        .map(|c| match c {
+            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
+            c if c.is_control() => '_',
+            c => c,
+        })
+        .collect();
+    let trimmed = cleaned.trim().trim_end_matches(['.', ' ']).to_string();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed)
+    }
+}
+
+fn normalize_filter_extensions(exts: &[String]) -> Vec<String> {
+    exts.iter()
+        .map(|e| e.trim().trim_start_matches('.').to_string())
+        .filter(|e| !e.is_empty())
+        .collect()
+}
+
 #[tauri::command]
 pub async fn save_file_dialog(
     app: AppHandle,
+    state: State<'_, AppState>,
     title: Option<String>,
+    default_dir: Option<String>,
+    default_path: Option<String>,
     default_name: Option<String>,
     filters: Option<Vec<FileFilterSpec>>,
-    default_path: Option<String>,
 ) -> Result<Option<String>, String> {
+    let fallback_output_dir = state
+        .bootstrap_config
+        .lock()
+        .ok()
+        .map(|cfg| cfg.paths.output_dir.clone());
+
     tauri::async_runtime::spawn_blocking(move || {
         let mut builder = app.dialog().file();
-        if let Some(t) = title {
+        if let Some(t) = title.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             builder = builder.set_title(t);
         }
-        if let Some(name) = default_name {
-            builder = builder.set_file_name(name);
+        if let Some(dir) = resolve_existing_dir(
+            default_dir.as_deref().or(default_path.as_deref()),
+            fallback_output_dir.as_deref(),
+        ) {
+            builder = builder.set_directory(dir);
         }
-        if let Some(dp) = default_path {
-            let p = PathBuf::from(dp);
-            if p.exists() {
-                builder = builder.set_directory(p);
-            }
+        if let Some(name) = default_name
+            .as_deref()
+            .and_then(sanitize_default_file_name)
+        {
+            builder = builder.set_file_name(name);
         }
         if let Some(fs_list) = filters {
             for f in fs_list {
-                let ext_refs: Vec<&str> = f.extensions.iter().map(String::as_str).collect();
+                let normalized = normalize_filter_extensions(&f.extensions);
+                if normalized.is_empty() {
+                    continue;
+                }
+                let ext_refs: Vec<&str> = normalized.iter().map(String::as_str).collect();
                 builder = builder.add_filter(f.name, &ext_refs);
             }
         }
@@ -232,14 +300,48 @@ pub async fn save_file_dialog(
 }
 
 #[tauri::command]
-pub fn open_path_in_os(app: AppHandle, path: String) -> Result<(), String> {
+pub fn open_path_in_os(
+    app: AppHandle,
+    path: String,
+    reveal: Option<bool>,
+) -> Result<(), String> {
     let trimmed = path.trim();
     if trimmed.is_empty() {
         return Err("Path cannot be empty.".to_string());
     }
-    app.opener()
-        .open_path(trimmed, None::<&str>)
-        .map_err(|e| format!("Failed to open path in OS: {e}"))
+    let target = PathBuf::from(trimmed);
+    if target.is_dir() {
+        return app
+            .opener()
+            .open_path(target.to_string_lossy().to_string(), None::<&str>)
+            .map_err(|e| format!("Failed to open directory in OS: {e}"));
+    }
+    if target.is_file() {
+        if reveal.unwrap_or(true) {
+            if app.opener().reveal_item_in_dir(&target).is_ok() {
+                return Ok(());
+            }
+            if let Some(parent) = target.parent() {
+                if parent.is_dir() {
+                    return app
+                        .opener()
+                        .open_path(parent.to_string_lossy().to_string(), None::<&str>)
+                        .map_err(|e| format!("Failed to open parent directory in OS: {e}"));
+                }
+            }
+        }
+        return app
+            .opener()
+            .open_path(target.to_string_lossy().to_string(), None::<&str>)
+            .map_err(|e| format!("Failed to open file in OS: {e}"));
+    }
+    if let Some(parent) = resolve_existing_dir(Some(trimmed), None) {
+        return app
+            .opener()
+            .open_path(parent.to_string_lossy().to_string(), None::<&str>)
+            .map_err(|e| format!("Failed to open nearest directory in OS: {e}"));
+    }
+    Err(format!("Path does not exist: {trimmed}"))
 }
 
 #[tauri::command]
@@ -268,4 +370,75 @@ pub fn get_platform_info(
         bundled_tex_ready: runtime.texbin_dir.is_some(),
         supports_local_cuda_training,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn test_sanitize_default_file_name() {
+        assert_eq!(
+            sanitize_default_file_name("连续介质力学_作业3.pdf").as_deref(),
+            Some("连续介质力学_作业3.pdf")
+        );
+        assert_eq!(
+            sanitize_default_file_name("hw:3/final*?.pdf").as_deref(),
+            Some("hw_3_final__.pdf")
+        );
+        assert_eq!(
+            sanitize_default_file_name("  report.pdf..  ").as_deref(),
+            Some("report.pdf")
+        );
+        assert_eq!(sanitize_default_file_name("   ...  "), None);
+    }
+
+    #[test]
+    fn test_normalize_filter_extensions() {
+        let raw = vec![
+            ".pdf".to_string(),
+            " PNG ".to_string(),
+            "".to_string(),
+            ".".to_string(),
+            "*".to_string(),
+        ];
+        assert_eq!(
+            normalize_filter_extensions(&raw),
+            vec!["pdf".to_string(), "PNG".to_string(), "*".to_string()]
+        );
+    }
+
+    #[test]
+    fn test_resolve_existing_dir_handles_files_and_ancestors() {
+        let tmp = std::env::temp_dir().join("holograph_save_dialog_dir_test");
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        let file = tmp.join("sample.pdf");
+        fs::write(&file, b"%PDF-1.4").unwrap();
+
+        // Existing directory
+        assert_eq!(
+            resolve_existing_dir(Some(&tmp.to_string_lossy()), None),
+            Some(tmp.clone())
+        );
+        // Existing file -> parent directory
+        assert_eq!(
+            resolve_existing_dir(Some(&file.to_string_lossy()), None),
+            Some(tmp.clone())
+        );
+        // Non-existent nested path -> nearest existing ancestor
+        let nested = tmp.join("does_not_exist").join("deep");
+        assert_eq!(
+            resolve_existing_dir(Some(&nested.to_string_lossy()), None),
+            Some(tmp.clone())
+        );
+        // Fallback used when primary is None
+        assert_eq!(
+            resolve_existing_dir(None, Some(&tmp.to_string_lossy())),
+            Some(tmp.clone())
+        );
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
 }
