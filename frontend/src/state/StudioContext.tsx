@@ -13,7 +13,7 @@ import {
   type CourseTemplate,
 } from '../data/catalog';
 import { TRANSLATIONS, type Translations } from '../i18n/translations';
-import { holographApi, SidecarApiError } from '../services/holographApi';
+import { createStartingHealth, holographApi, SidecarApiError } from '../services/holographApi';
 import { isTauriRuntime, tauriBridge, type FileFilterSpec } from '../services/tauriBridge';
 import type {
   AppSettings,
@@ -22,6 +22,7 @@ import type {
   ExportFormat,
   HeaderAnchors,
   HeaderBox,
+  MirrorPreset,
   PaperTemplate,
   PersonalHandProfile,
   PresetHandInfo,
@@ -30,6 +31,8 @@ import type {
   RenderOptions,
   ResolvedTheme,
   RuntimeHealth,
+  SidecarDiagnostics,
+  SidecarLifecycleState,
   StudioDocument,
   ToastAction,
   ToastNotification,
@@ -125,19 +128,38 @@ interface StudioContextValue {
   closeSaveAsModal: () => void;
 
   health: RuntimeHealth | null;
-  refreshHealth: () => Promise<void>;
+  sidecarState: SidecarLifecycleState;
+  sidecarDiagnostics: SidecarDiagnostics | null;
+  refreshHealth: (fresh?: boolean) => Promise<RuntimeHealth>;
   restartSidecarEngine: () => Promise<void>;
+
+  settingsFocusTarget: 'runtime' | 'ml-pack' | 'preset-pack' | null;
+  openSettingsFocus: (target: 'runtime' | 'ml-pack' | 'preset-pack') => void;
+  clearSettingsFocus: () => void;
 
   firstRunDismissed: boolean;
   dismissFirstRunBanner: () => void;
+  activeInstallTarget: 'python' | 'tinytex' | 'preset' | 'ml' | 'all' | null;
+  lastInstallTarget: 'python' | 'tinytex' | 'preset' | 'ml' | null;
   assetJobRunning: boolean;
   assetJobProgress: number;
   assetJobStage: string;
   assetJobSpeedMb: number | null;
   assetJobLogs: string[];
-  startPresetPackDownload: (mirrorUrl?: string) => Promise<void>;
-  importPresetPackFile: (explicitPath?: string) => Promise<void>;
-  installMlExtensionPack: (action?: 'download_models' | 'install_torch_cuda') => Promise<void>;
+  assetJobError: string | null;
+  cancelAssetJob: () => Promise<void>;
+  installPythonRuntime: (mirror?: string) => Promise<boolean>;
+  installTinytexRuntime: (mirrorMode?: MirrorPreset, customMirror?: string) => Promise<boolean>;
+  startPresetPackDownload: (mirrorUrl?: string, mirrorMode?: MirrorPreset) => Promise<boolean>;
+  importPresetPackFile: (explicitPath?: string) => Promise<boolean>;
+  installMlExtensionPack: (opts?: {
+    action?: 'install_all' | 'download_models' | 'install_torch_cuda';
+    mirrorMode?: MirrorPreset;
+    pypiIndexUrl?: string;
+    cudaIndexUrl?: string;
+    modelsUrl?: string;
+  }) => Promise<boolean>;
+  installAllMissingComponents: (mirrorMode?: MirrorPreset) => Promise<void>;
 
   toast: ToastNotification | null;
   showToast: (msg: string, action?: ToastAction) => void;
@@ -195,16 +217,28 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const activeRenderAbortRef = useRef<AbortController | null>(null);
   const activeRenderJobIdRef = useRef<string | null>(null);
+  const activeAssetAbortRef = useRef<AbortController | null>(null);
+  const activeAssetJobIdRef = useRef<string | null>(null);
   const blobUrlsRef = useRef<string[]>([]);
 
-  const [health, setHealth] = useState<RuntimeHealth | null>(null);
+  const [health, setHealth] = useState<RuntimeHealth | null>(() =>
+    tauriBridge.isDesktopRuntime() ? createStartingHealth(null) : null,
+  );
+  const [sidecarState, setSidecarState] = useState<SidecarLifecycleState>(() =>
+    tauriBridge.isDesktopRuntime() ? 'starting' : 'offline_browser',
+  );
+  const [sidecarDiagnostics, setSidecarDiagnostics] = useState<SidecarDiagnostics | null>(null);
+  const [settingsFocusTarget, setSettingsFocusTarget] = useState<'runtime' | 'ml-pack' | 'preset-pack' | null>(null);
   const [firstRunDismissed, setFirstRunDismissed] = useState(false);
 
+  const [activeInstallTarget, setActiveInstallTarget] = useState<'python' | 'tinytex' | 'preset' | 'ml' | 'all' | null>(null);
+  const [lastInstallTarget, setLastInstallTarget] = useState<'python' | 'tinytex' | 'preset' | 'ml' | null>(null);
   const [assetJobRunning, setAssetJobRunning] = useState(false);
   const [assetJobProgress, setAssetJobProgress] = useState(0);
   const [assetJobStage, setAssetJobStage] = useState('');
   const [assetJobSpeedMb, setAssetJobSpeedMb] = useState<number | null>(null);
   const [assetJobLogs, setAssetJobLogs] = useState<string[]>([]);
+  const [assetJobError, setAssetJobError] = useState<string | null>(null);
 
   const [toast, setToast] = useState<ToastNotification | null>(null);
 
@@ -269,14 +303,17 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     safeWriteJson(getBrowserStorage(), STORAGE_PROFILES_KEY, personalProfiles);
   }, [personalProfiles]);
 
-  const refreshHealth = useCallback(async () => {
-    const [h, bootstrap] = await Promise.all([
-      holographApi.checkHealth(),
+  const refreshHealth = useCallback(async (fresh = false): Promise<RuntimeHealth> => {
+    const [h, bootstrap, diag] = await Promise.all([
+      holographApi.checkHealth(fresh),
       tauriBridge.getBootstrapConfig(),
+      tauriBridge.getSidecarDiagnostics(),
     ]);
     setHealth(h);
+    if (diag) setSidecarDiagnostics(diag);
 
     if (h.connection === 'live') {
+      setSidecarState('running');
       const [handData, paperList, tplList, liveDirs] = await Promise.all([
         holographApi.listHands(),
         holographApi.listPapers(),
@@ -290,44 +327,63 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (liveDirs) {
         setSettings((prev) => ({ ...prev, directories: liveDirs }));
       }
-    } else if (bootstrap?.dataRoot) {
-      setSettings((prev) => ({
-        ...prev,
-        directories: {
-          ...prev.directories,
-          dataRoot: bootstrap.dataRoot,
-          modelsDir: bootstrap.paths?.modelsDir ?? prev.directories.modelsDir,
-          cacheDir: bootstrap.paths?.cacheDir ?? prev.directories.cacheDir,
-          outputDir: bootstrap.paths?.outputDir ?? prev.directories.outputDir,
-        },
-      }));
+    } else {
+      if (h.connection === 'starting') {
+        setSidecarState('starting');
+      } else if (tauriBridge.isDesktopRuntime()) {
+        setSidecarState(diag?.status === 'error' || diag?.error ? 'error' : 'stopped');
+      } else {
+        setSidecarState('offline_browser');
+      }
+
+      if (bootstrap?.dataRoot) {
+        setSettings((prev) => ({
+          ...prev,
+          directories: {
+            ...prev.directories,
+            dataRoot: bootstrap.dataRoot,
+            modelsDir: bootstrap.paths?.modelsDir ?? prev.directories.modelsDir,
+            cacheDir: bootstrap.paths?.cacheDir ?? prev.directories.cacheDir,
+            outputDir: bootstrap.paths?.outputDir ?? prev.directories.outputDir,
+          },
+        }));
+      }
     }
+    return h;
   }, []);
 
   useEffect(() => {
     let active = true;
-    let unlisten: (() => void) | null = null;
+    let unlistenStatus: (() => void) | null = null;
+    let unlistenInstall: (() => void) | null = null;
     let retryTimer: number | null = null;
     let retryCount = 0;
 
     const scheduleColdBootRetry = () => {
-      if (!active || !tauriBridge.isDesktopRuntime() || retryCount >= 25) return;
+      // Allow up to ~60s (75 * 800ms) for Windows Defender first-launch DLL scans
+      if (!active || !tauriBridge.isDesktopRuntime() || retryCount >= 75) return;
       retryCount += 1;
       retryTimer = window.setTimeout(async () => {
         if (!active) return;
-        const info = await tauriBridge.getSidecarInfo();
+        const rawStatus = await tauriBridge.getSidecarRawStatus();
         if (!active) return;
-        if (info) {
-          holographApi.applySidecarInfo(info);
+        if (rawStatus.info && (rawStatus.status === 'running' || rawStatus.info.running)) {
+          holographApi.applySidecarInfo(rawStatus.info);
           await refreshHealth();
-        } else {
-          scheduleColdBootRetry();
+          return;
         }
-      }, 600);
+        if (rawStatus.status === 'error' || rawStatus.status === 'stopped') {
+          setSidecarState(rawStatus.status === 'error' ? 'error' : 'stopped');
+          await refreshHealth();
+          return;
+        }
+        setSidecarState('starting');
+        scheduleColdBootRetry();
+      }, 800);
     };
 
     void (async () => {
-      unlisten = await tauriBridge.onSidecarStatus((info, status) => {
+      unlistenStatus = await tauriBridge.onSidecarStatus((info, status) => {
         if (!active) return;
         if (info && (status === 'running' || info.running)) {
           if (retryTimer !== null) {
@@ -335,35 +391,79 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             retryTimer = null;
           }
           holographApi.applySidecarInfo(info);
+          setSidecarState('running');
+          void refreshHealth();
+        } else if (status === 'starting') {
+          setSidecarState('starting');
+        } else if (status === 'error' || status === 'stopped') {
+          if (retryTimer !== null) {
+            window.clearTimeout(retryTimer);
+            retryTimer = null;
+          }
+          setSidecarState(status === 'error' ? 'error' : 'stopped');
           void refreshHealth();
         }
       });
 
-      const initialInfo = await tauriBridge.getSidecarInfo();
+      unlistenInstall = await tauriBridge.onRuntimeInstallProgress((evt) => {
+        if (!active) return;
+        setAssetJobProgress(Math.max(0, Math.min(100, Math.round(evt.percent))));
+        if (evt.message || evt.stage) {
+          setAssetJobStage(evt.message || evt.stage);
+          setAssetJobLogs((prev) => [...prev.slice(-150), `[${evt.component}:${evt.stage}] ${evt.message}`]);
+        }
+        if (evt.error) {
+          setAssetJobError(evt.error);
+        }
+      });
+
+      const rawStatus = await tauriBridge.getSidecarRawStatus();
       if (!active) return;
-      if (initialInfo) {
-        holographApi.applySidecarInfo(initialInfo);
+      if (rawStatus.info && (rawStatus.status === 'running' || rawStatus.info.running)) {
+        holographApi.applySidecarInfo(rawStatus.info);
         await refreshHealth();
+      } else if (tauriBridge.isDesktopRuntime() && rawStatus.status === 'starting') {
+        setSidecarState('starting');
+        const diag = await tauriBridge.getSidecarDiagnostics();
+        if (active) {
+          if (diag) setSidecarDiagnostics(diag);
+          setHealth(createStartingHealth(diag));
+          scheduleColdBootRetry();
+        }
       } else {
         await refreshHealth();
-        scheduleColdBootRetry();
       }
     })();
 
     return () => {
       active = false;
       if (retryTimer !== null) window.clearTimeout(retryTimer);
-      unlisten?.();
+      unlistenStatus?.();
+      unlistenInstall?.();
     };
   }, [refreshHealth]);
 
   const restartSidecarEngine = useCallback(async () => {
     const isZh = settings.language === 'zh-CN';
-    showToast(isZh ? '正在重启 Python Sidecar 引擎…' : 'Restarting Python sidecar…');
-    await holographApi.restartSidecar();
-    await refreshHealth();
-    showToast(isZh ? 'Sidecar 状态已刷新' : 'Sidecar status refreshed');
-  }, [refreshHealth, settings.language, showToast]);
+    setSidecarState('starting');
+    setHealth((prev) => (prev ? { ...prev, connection: 'starting' } : createStartingHealth(sidecarDiagnostics)));
+    showToast(isZh ? '正在启动 / 重启 Python 本地引擎…' : 'Starting / restarting Python sidecar…');
+    try {
+      await holographApi.restartSidecar();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err));
+    }
+    await refreshHealth(true);
+  }, [refreshHealth, settings.language, showToast, sidecarDiagnostics]);
+
+  const openSettingsFocus = useCallback((target: 'runtime' | 'ml-pack' | 'preset-pack') => {
+    setSettingsFocusTarget(target);
+    setView('settings');
+  }, []);
+
+  const clearSettingsFocus = useCallback(() => {
+    setSettingsFocusTarget(null);
+  }, []);
 
   const activeDoc = useMemo(
     () => documents.find((d) => d.id === activeDocId) ?? documents[0],
@@ -807,49 +907,188 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setSaveAsModal(null);
   }, []);
 
-  const startPresetPackDownload = useCallback(
-    async (mirrorUrl?: string) => {
+  const cancelAssetJob = useCallback(async () => {
+    const jid = activeAssetJobIdRef.current;
+    activeAssetAbortRef.current?.abort();
+    if (jid) {
+      await holographApi.cancelJob(jid);
+    }
+    setAssetJobRunning(false);
+    setActiveInstallTarget(null);
+    setAssetJobStage(settings.language === 'zh-CN' ? '已取消安装任务' : 'Installation cancelled');
+    showToast(settings.language === 'zh-CN' ? '已取消当前安装任务' : 'Installation cancelled');
+  }, [settings.language, showToast]);
+
+  const installPythonRuntime = useCallback(
+    async (mirror?: string): Promise<boolean> => {
       const isZh = settings.language === 'zh-CN';
+      if (!tauriBridge.isDesktopRuntime()) {
+        const msg = isZh
+          ? '一键下载 Python 运行时需在桌面端应用内执行。'
+          : 'One-click Python runtime install requires the desktop application.';
+        setAssetJobError(msg);
+        showToast(msg);
+        return false;
+      }
+      setActiveInstallTarget('python');
+      setLastInstallTarget('python');
       setAssetJobRunning(true);
+      setAssetJobError(null);
       setAssetJobProgress(5);
       setAssetJobSpeedMb(null);
-      setAssetJobStage(isZh ? '正在连接下载预设数据包…' : 'Connecting to download preset pack…');
-      setAssetJobLogs([`[preset-pack] action=download url=${mirrorUrl || 'default GitHub Releases'}`]);
+      setAssetJobStage(isZh ? '正在下载并安装独立 Python 3.12 本地引擎…' : 'Installing standalone Python 3.12 engine…');
+      const normalizedMirror = mirror === 'custom' ? 'cn' : mirror;
+      setAssetJobLogs([`[python] Starting runtime install (mirror=${normalizedMirror || 'auto'})…`]);
 
       try {
-        const res = await holographApi.installPresetPack(
-          { action: 'download', url: mirrorUrl },
+        const info = await tauriBridge.installPythonRuntime(normalizedMirror);
+        if (info) {
+          holographApi.applySidecarInfo(info);
+        }
+        setAssetJobProgress(100);
+        setAssetJobStage(isZh ? 'Python 本地引擎安装并启动完成' : 'Python sidecar engine ready');
+        showToast(isZh ? 'Python 本地引擎已安装并启动！' : 'Python sidecar engine installed & started!');
+        await refreshHealth(true);
+        return true;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        setAssetJobError(msg);
+        setAssetJobLogs((prev) => [...prev.slice(-150), `[python:error] ${msg}`]);
+        showToast(msg);
+        await refreshHealth(true);
+        return false;
+      } finally {
+        setAssetJobRunning(false);
+        setActiveInstallTarget(null);
+      }
+    },
+    [refreshHealth, settings.language, showToast],
+  );
+
+  const installTinytexRuntime = useCallback(
+    async (mirrorMode: MirrorPreset = 'cn', customMirror?: string): Promise<boolean> => {
+      const isZh = settings.language === 'zh-CN';
+      const controller = new AbortController();
+      activeAssetAbortRef.current = controller;
+      activeAssetJobIdRef.current = null;
+
+      setActiveInstallTarget('tinytex');
+      setLastInstallTarget('tinytex');
+      setAssetJobRunning(true);
+      setAssetJobError(null);
+      setAssetJobProgress(5);
+      setAssetJobSpeedMb(null);
+      setAssetJobStage(isZh ? '正在下载并配置内置 TinyTeX (XeLaTeX + 常用宏包)…' : 'Downloading & configuring bundled TinyTeX…');
+      setAssetJobLogs([`[tinytex] Starting install (mirrorMode=${mirrorMode}, custom=${customMirror || 'auto'})…`]);
+
+      try {
+        if (tauriBridge.isDesktopRuntime()) {
+          const mirrorArg =
+            mirrorMode === 'custom'
+              ? customMirror?.trim() || 'cn'
+              : mirrorMode === 'official'
+                ? 'official'
+                : 'cn';
+          const res = await tauriBridge.installTinytexRuntime(mirrorArg);
+          if (res.sidecar) {
+            holographApi.applySidecarInfo(res.sidecar);
+          }
+        } else {
+          await holographApi.installTinytexViaSidecar(
+            { mirrorMode, mirror: customMirror?.trim() || undefined },
+            {
+              signal: controller.signal,
+              onJobStart: (jid) => {
+                activeAssetJobIdRef.current = jid;
+              },
+              onProgress: (pct, stage, speed) => {
+                setAssetJobProgress(pct);
+                setAssetJobStage(stage);
+                if (speed !== undefined) setAssetJobSpeedMb(speed);
+              },
+              onLog: (ln) => setAssetJobLogs((prev) => [...prev.slice(-150), ln]),
+            },
+          );
+        }
+        setAssetJobProgress(100);
+        setAssetJobStage(isZh ? '内置 TinyTeX (XeLaTeX) 安装完成' : 'TinyTeX (XeLaTeX) installed');
+        showToast(isZh ? '内置 TinyTeX (XeLaTeX) 安装成功！' : 'Bundled TinyTeX installed!');
+        await refreshHealth(true);
+        return true;
+      } catch (err) {
+        const msg = err instanceof SidecarApiError && err.hint ? `${err.message} ${err.hint}` : err instanceof Error ? err.message : String(err);
+        if (!(err instanceof SidecarApiError && err.code === 'JOB_CANCELLED')) {
+          setAssetJobError(msg);
+          setAssetJobLogs((prev) => [...prev.slice(-150), `[tinytex:error] ${msg}`]);
+          showToast(msg);
+        }
+        return false;
+      } finally {
+        activeAssetAbortRef.current = null;
+        activeAssetJobIdRef.current = null;
+        setAssetJobRunning(false);
+        setActiveInstallTarget(null);
+      }
+    },
+    [refreshHealth, settings.language, showToast],
+  );
+
+  const startPresetPackDownload = useCallback(
+    async (mirrorUrl?: string, mirrorMode: MirrorPreset = 'cn'): Promise<boolean> => {
+      const isZh = settings.language === 'zh-CN';
+      const controller = new AbortController();
+      activeAssetAbortRef.current = controller;
+      activeAssetJobIdRef.current = null;
+
+      setActiveInstallTarget('preset');
+      setLastInstallTarget('preset');
+      setAssetJobRunning(true);
+      setAssetJobError(null);
+      setAssetJobProgress(5);
+      setAssetJobSpeedMb(null);
+      setAssetJobStage(isZh ? '正在连接下载预设数据包 (~202 MB)…' : 'Connecting to download preset pack (~202 MB)…');
+      setAssetJobLogs([`[preset-pack] action=download mirrorMode=${mirrorMode} url=${mirrorUrl || 'auto'}`]);
+
+      try {
+        await holographApi.installPresetPack(
+          { action: 'download', url: mirrorUrl, mirrorMode },
           {
+            signal: controller.signal,
+            onJobStart: (jid) => {
+              activeAssetJobIdRef.current = jid;
+            },
             onProgress: (pct, stage, speed) => {
               setAssetJobProgress(pct);
               setAssetJobStage(stage);
               if (speed !== undefined) setAssetJobSpeedMb(speed);
             },
-            onLog: (ln) => setAssetJobLogs((prev) => [...prev.slice(-80), ln]),
+            onLog: (ln) => setAssetJobLogs((prev) => [...prev.slice(-150), ln]),
           },
         );
-        if (res.simulated) {
-          showToast(
-            isZh
-              ? '当前为离线模拟模式，请先启动 Python Sidecar 后下载 202 MB 数据包'
-              : 'Offline mode: start Python sidecar to download the 202 MB preset pack',
-          );
-        } else {
-          setAssetJobProgress(100);
-          showToast(isZh ? '预设数据包已下载并校验完成！' : 'Preset pack installed & SHA-256 verified!');
-          await refreshHealth();
-        }
+        setAssetJobProgress(100);
+        showToast(isZh ? '预设数据包已下载并校验完成！' : 'Preset pack installed & SHA-256 verified!');
+        await refreshHealth(true);
+        return true;
       } catch (err) {
-        showToast(err instanceof Error ? err.message : String(err));
+        const msg = err instanceof SidecarApiError && err.hint ? `${err.message} ${err.hint}` : err instanceof Error ? err.message : String(err);
+        if (!(err instanceof SidecarApiError && err.code === 'JOB_CANCELLED')) {
+          setAssetJobError(msg);
+          setAssetJobLogs((prev) => [...prev.slice(-150), `[preset-pack:error] ${msg}`]);
+          showToast(msg);
+        }
+        return false;
       } finally {
+        activeAssetAbortRef.current = null;
+        activeAssetJobIdRef.current = null;
         setAssetJobRunning(false);
+        setActiveInstallTarget(null);
       }
     },
     [refreshHealth, settings.language, showToast],
   );
 
   const importPresetPackFile = useCallback(
-    async (explicitPath?: string) => {
+    async (explicitPath?: string): Promise<boolean> => {
       const isZh = settings.language === 'zh-CN';
       let path = explicitPath;
       if (!path) {
@@ -860,77 +1099,160 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         });
         path = picked?.[0];
       }
-      if (!path) return;
+      if (!path) return false;
 
+      const controller = new AbortController();
+      activeAssetAbortRef.current = controller;
+      activeAssetJobIdRef.current = null;
+
+      setActiveInstallTarget('preset');
+      setLastInstallTarget('preset');
       setAssetJobRunning(true);
+      setAssetJobError(null);
       setAssetJobProgress(10);
+      setAssetJobSpeedMb(null);
       setAssetJobStage(isZh ? '正在校验并解压离线数据包…' : 'Verifying & extracting offline tarball…');
       setAssetJobLogs([`[preset-pack] action=import_file path=${path}`]);
 
       try {
-        const res = await holographApi.installPresetPack(
+        await holographApi.installPresetPack(
           { action: 'import_file', filePath: path },
           {
+            signal: controller.signal,
+            onJobStart: (jid) => {
+              activeAssetJobIdRef.current = jid;
+            },
             onProgress: (pct, stage) => {
               setAssetJobProgress(pct);
               setAssetJobStage(stage);
             },
-            onLog: (ln) => setAssetJobLogs((prev) => [...prev.slice(-80), ln]),
+            onLog: (ln) => setAssetJobLogs((prev) => [...prev.slice(-150), ln]),
           },
         );
-        if (res.simulated) {
-          showToast(isZh ? `已选中离线包：${path}` : `Selected archive: ${path}`);
-        } else {
-          setAssetJobProgress(100);
-          showToast(isZh ? '离线数据包导入成功！' : 'Offline preset pack imported!');
-          await refreshHealth();
-        }
+        setAssetJobProgress(100);
+        showToast(isZh ? '离线数据包导入成功！' : 'Offline preset pack imported!');
+        await refreshHealth(true);
+        return true;
       } catch (err) {
-        showToast(err instanceof Error ? err.message : String(err));
+        const msg = err instanceof SidecarApiError && err.hint ? `${err.message} ${err.hint}` : err instanceof Error ? err.message : String(err);
+        if (!(err instanceof SidecarApiError && err.code === 'JOB_CANCELLED')) {
+          setAssetJobError(msg);
+          setAssetJobLogs((prev) => [...prev.slice(-150), `[preset-pack:error] ${msg}`]);
+          showToast(msg);
+        }
+        return false;
       } finally {
+        activeAssetAbortRef.current = null;
+        activeAssetJobIdRef.current = null;
         setAssetJobRunning(false);
+        setActiveInstallTarget(null);
       }
     },
     [refreshHealth, settings.language, showToast],
   );
 
   const installMlExtensionPack = useCallback(
-    async (action: 'download_models' | 'install_torch_cuda' = 'install_torch_cuda') => {
+    async (opts?: {
+      action?: 'install_all' | 'download_models' | 'install_torch_cuda';
+      mirrorMode?: MirrorPreset;
+      pypiIndexUrl?: string;
+      cudaIndexUrl?: string;
+      modelsUrl?: string;
+    }): Promise<boolean> => {
       const isZh = settings.language === 'zh-CN';
+      const action = opts?.action ?? 'install_all';
+      const mirrorMode = opts?.mirrorMode ?? 'cn';
+
+      if (health?.connection !== 'live') {
+        const msg = isZh
+          ? 'Python 本地引擎尚未运行，请先点击上方“立即启动”或“一键下载安装 / 修复引擎”。'
+          : 'Local Python Sidecar is offline. Start or install the Python engine above first.';
+        setAssetJobError(msg);
+        showToast(msg);
+        return false;
+      }
+
+      const controller = new AbortController();
+      activeAssetAbortRef.current = controller;
+      activeAssetJobIdRef.current = null;
+
+      setActiveInstallTarget('ml');
+      setLastInstallTarget('ml');
       setAssetJobRunning(true);
-      setAssetJobProgress(8);
-      setAssetJobStage(isZh ? '正在配置个人字迹训练扩展包…' : 'Installing optional ML extension pack…');
-      setAssetJobLogs([`[ml-pack] action=${action}`]);
+      setAssetJobError(null);
+      setAssetJobProgress(4);
+      setAssetJobSpeedMb(null);
+      setAssetJobStage(isZh ? '正在准备安装个人字迹训练扩展包 (PyTorch CUDA + SDT)…' : 'Preparing ML extension pack install (PyTorch CUDA + SDT)…');
+      setAssetJobLogs([`[ml-pack] action=${action} mirrorMode=${mirrorMode}`]);
 
       try {
-        const res = await holographApi.manageMlPack(
-          { action },
+        await holographApi.manageMlPack(
           {
-            onProgress: (pct, stage) => {
+            action,
+            mirrorMode,
+            pypiIndexUrl: opts?.pypiIndexUrl,
+            cudaIndexUrl: opts?.cudaIndexUrl,
+            modelsUrl: opts?.modelsUrl,
+          },
+          {
+            signal: controller.signal,
+            onJobStart: (jid) => {
+              activeAssetJobIdRef.current = jid;
+            },
+            onProgress: (pct, stage, speed) => {
               setAssetJobProgress(pct);
               setAssetJobStage(stage);
+              if (speed !== undefined) setAssetJobSpeedMb(speed);
             },
-            onLog: (ln) => setAssetJobLogs((prev) => [...prev.slice(-80), ln]),
+            onLog: (ln) => setAssetJobLogs((prev) => [...prev.slice(-180), ln]),
           },
         );
-        if (res.simulated) {
-          showToast(
-            isZh
-              ? '按需训练扩展包将安装至自定义数据目录（连接 Sidecar 后执行）'
-              : 'Optional ML pack installs into your custom Data Root once sidecar is live',
-          );
-        } else {
-          setAssetJobProgress(100);
-          showToast(isZh ? '训练扩展包配置完成' : 'ML extension pack ready');
-          await refreshHealth();
-        }
+        setAssetJobProgress(100);
+        setAssetJobStage(isZh ? '个人字迹训练扩展包已就绪！' : 'Personal handwriting ML pack ready!');
+        showToast(isZh ? '个人字迹训练扩展包安装完成！' : 'ML extension pack installed successfully!');
+        await refreshHealth(true);
+        return true;
       } catch (err) {
-        showToast(err instanceof Error ? err.message : String(err));
+        const msg = err instanceof SidecarApiError && err.hint ? `${err.message} ${err.hint}` : err instanceof Error ? err.message : String(err);
+        if (!(err instanceof SidecarApiError && err.code === 'JOB_CANCELLED')) {
+          setAssetJobError(msg);
+          setAssetJobLogs((prev) => [...prev.slice(-180), `[ml-pack:error] ${msg}`]);
+          showToast(msg);
+        }
+        return false;
       } finally {
+        activeAssetAbortRef.current = null;
+        activeAssetJobIdRef.current = null;
         setAssetJobRunning(false);
+        setActiveInstallTarget(null);
       }
     },
-    [refreshHealth, settings.language, showToast],
+    [health?.connection, refreshHealth, settings.language, showToast],
+  );
+
+  const installAllMissingComponents = useCallback(
+    async (mirrorMode: MirrorPreset = 'cn') => {
+      const isZh = settings.language === 'zh-CN';
+      const safeRuntimeMirror = mirrorMode === 'official' ? 'official' : 'cn';
+      let current = await refreshHealth(true);
+
+      if (current.connection !== 'live') {
+        const okPy = await installPythonRuntime(safeRuntimeMirror);
+        if (!okPy) return;
+        current = await refreshHealth(true);
+      }
+      if (!current.xelatex.healthy) {
+        const okTex = await installTinytexRuntime(safeRuntimeMirror);
+        if (!okTex) return;
+        current = await refreshHealth(true);
+      }
+      if (!current.presetPack.installed) {
+        const okData = await startPresetPackDownload(undefined, mirrorMode);
+        if (!okData) return;
+      }
+      showToast(isZh ? '全部核心运行组件已安装就绪！' : 'All core runtime components are ready!');
+    },
+    [installPythonRuntime, installTinytexRuntime, refreshHealth, settings.language, showToast, startPresetPackDownload],
   );
 
   const t = TRANSLATIONS[settings.language];
@@ -984,18 +1306,30 @@ export const StudioProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     confirmBrowserSaveAs,
     closeSaveAsModal,
     health,
+    sidecarState,
+    sidecarDiagnostics,
     refreshHealth,
     restartSidecarEngine,
+    settingsFocusTarget,
+    openSettingsFocus,
+    clearSettingsFocus,
     firstRunDismissed,
     dismissFirstRunBanner: () => setFirstRunDismissed(true),
+    activeInstallTarget,
+    lastInstallTarget,
     assetJobRunning,
     assetJobProgress,
     assetJobStage,
     assetJobSpeedMb,
     assetJobLogs,
+    assetJobError,
+    cancelAssetJob,
+    installPythonRuntime,
+    installTinytexRuntime,
     startPresetPackDownload,
     importPresetPackFile,
     installMlExtensionPack,
+    installAllMissingComponents,
     toast,
     showToast,
   };

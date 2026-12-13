@@ -11,6 +11,7 @@ import type {
   HeaderAnchors,
   HeaderBox,
   LookMode,
+  MirrorPreset,
   PaperTemplate,
   PersonalHandProfile,
   ProfileBuildMode,
@@ -18,6 +19,7 @@ import type {
   RenderOptions,
   RuntimeHealth,
   SheetKind,
+  SidecarDiagnostics,
   StorageDirectories,
 } from '../types/holograph';
 import { streamAuthenticatedSse } from './sseParser';
@@ -104,37 +106,36 @@ export class SidecarApiError extends Error {
 
 const DEFAULT_OFFLINE_HEALTH: RuntimeHealth = {
   connection: 'offline',
-  endpoint: 'http://127.0.0.1:8765/api/v1',
+  endpoint: '',
   platform: typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform) ? 'macos' : 'windows',
   gpu: {
-    available: true,
-    name: 'NVIDIA RTX GPU (Pending Sidecar Probe)',
-    vramGb: 8,
-    cudaVersion: 'CUDA 12.x',
+    available: false,
+    name: '',
+    vramGb: 0,
   },
   sidecar: {
-    installed: true,
+    installed: false,
     healthy: false,
-    version: 'Python 3.12 (Waiting for Sidecar)',
-    path: 'E:\\Holograph\\backend\\.venv',
-    detailZh: '未检测到运行中的本地 Sidecar 服务，已自动启用离线模拟预览。',
-    detailEn: 'Local Python sidecar not reachable; offline preview simulation active.',
+    version: 'Python 3.12',
+    path: '',
+    detailZh: '未检测到运行中的本地 Sidecar 服务，请点击“立即启动”或“一键下载安装 / 修复引擎”。',
+    detailEn: 'Local Python sidecar is not running. Click Start Engine or One-Click Install / Repair.',
   },
   xelatex: {
     installed: false,
     healthy: false,
-    version: 'TinyTeX XeLaTeX (Pending Bundle)',
-    pandocVersion: 'Pandoc 3.x (pypandoc_binary)',
-    path: 'E:\\HolographData\\runtime\\tinytex\\bin',
+    version: 'TinyTeX XeLaTeX',
+    pandocVersion: 'Pandoc 3.x',
+    path: '',
     packagesVerified: ['amsmath', 'ctex', 'unicode-math', 'tikz', 'circuitikz', 'pgfplots', 'mhchem', 'siunitx'],
-    detailZh: '待内置 TinyTeX 打包就绪后自动检测。',
-    detailEn: 'Will verify automatically once bundled TinyTeX is connected.',
+    detailZh: '未检测到可用的 XeLaTeX / TinyTeX，可一键下载安装。',
+    detailEn: 'XeLaTeX / TinyTeX not detected yet. Use One-Click Install.',
   },
   presetPack: {
     installed: false,
     healthy: false,
     version: 'data-v1 (holograph-data-v1.tar.gz)',
-    path: 'E:\\HolographData\\data\\p3',
+    path: '',
     sizeMb: 202,
     presetsInstalled: 0,
     presetsTotal: 15,
@@ -146,15 +147,47 @@ const DEFAULT_OFFLINE_HEALTH: RuntimeHealth = {
     installed: false,
     healthy: false,
     version: 'PyTorch CUDA + SDT + holograph-models-v1',
-    path: 'E:\\HolographData\\models',
+    path: '',
     sizeMb: 3500,
+    torchInstalled: false,
     torchCudaReady: false,
     sdtWeightsReady: false,
     recognisersReady: false,
+    modelsInstalled: false,
+    ready: false,
+    missingPackages: [],
+    missingCheckpoints: [],
     detailZh: '仅“我的字迹”本地建档与 SDT 微调需要；使用预设字迹渲染无需安装。',
     detailEn: 'Only needed for building personal hands locally; preset rendering runs on CPU.',
   },
 };
+
+export function createStartingHealth(diag?: SidecarDiagnostics | null): RuntimeHealth {
+  return {
+    ...DEFAULT_OFFLINE_HEALTH,
+    connection: 'starting',
+    endpoint: '',
+    sidecar: {
+      installed: diag ? diag.pythonPresent : true,
+      healthy: false,
+      version: 'Python 3.12',
+      path: diag?.pythonPath ?? '',
+      detailZh: '正在启动本地 Python 引擎（首次冷启动可能需 10–30 秒，请稍候）…',
+      detailEn: 'Starting local Python sidecar engine (first launch may take 10–30s)…',
+    },
+    xelatex: {
+      ...DEFAULT_OFFLINE_HEALTH.xelatex,
+      installed: Boolean(diag?.tinytexPresent),
+      path: diag?.texBin ?? '',
+      detailZh: diag?.tinytexPresent
+        ? '已发现内置 TinyTeX，等待引擎启动后校验宏包…'
+        : '等待本地引擎启动后检测内置 TinyTeX…',
+      detailEn: diag?.tinytexPresent
+        ? 'Bundled TinyTeX detected; verifying once engine boots…'
+        : 'Waiting for engine startup to verify TinyTeX…',
+    },
+  };
+}
 
 export interface HolographApiClientOptions {
   baseUrl?: string;
@@ -410,10 +443,45 @@ export class HolographApiClient {
     }
   }
 
-  async checkHealth(): Promise<RuntimeHealth> {
+  async checkHealth(fresh = false): Promise<RuntimeHealth> {
+    if (this.bridge.isDesktopRuntime()) {
+      const rawStatus = await this.bridge.getSidecarRawStatus();
+      if (!rawStatus.info) {
+        const diag = await this.bridge.getSidecarDiagnostics();
+        if (rawStatus.status === 'starting') {
+          return createStartingHealth(diag);
+        }
+        return {
+          ...DEFAULT_OFFLINE_HEALTH,
+          connection: 'offline',
+          endpoint: '',
+          sidecar: {
+            ...DEFAULT_OFFLINE_HEALTH.sidecar,
+            installed: Boolean(diag?.pythonPresent),
+            path: diag?.pythonPath ?? '',
+            detailZh: rawStatus.lastError || diag?.error
+              ? `本地引擎未能启动：${rawStatus.lastError || diag?.error}`
+              : DEFAULT_OFFLINE_HEALTH.sidecar.detailZh,
+            detailEn: rawStatus.lastError || diag?.error
+              ? `Local engine failed to start: ${rawStatus.lastError || diag?.error}`
+              : DEFAULT_OFFLINE_HEALTH.sidecar.detailEn,
+          },
+          xelatex: {
+            ...DEFAULT_OFFLINE_HEALTH.xelatex,
+            installed: Boolean(diag?.tinytexPresent),
+            path: diag?.texBin ?? '',
+          },
+        };
+      }
+      this.applySidecarInfo(rawStatus.info);
+    }
+
     try {
       await this.ensureConnection(true);
-      const raw = await this.requestJson<Record<string, unknown>>('/health', { method: 'GET' }, 2200);
+      // Cold /health under Windows Defender + first-time TeX/GPU probing can take 6–10s
+      const healthTimeoutMs = this.bridge.isDesktopRuntime() ? 15_000 : 10_000;
+      const healthPath = fresh ? '/health?fresh=1' : '/health';
+      const raw = await this.requestJson<Record<string, unknown>>(healthPath, { method: 'GET' }, healthTimeoutMs);
       if (raw && typeof raw === 'object' && 'sidecar' in raw) {
         return { ...(raw as unknown as RuntimeHealth), connection: 'live', endpoint: this.baseUrl };
       }
@@ -422,24 +490,52 @@ export class HolographApiClient {
       const pandoc = (raw.pandoc as Record<string, unknown> | undefined) ?? {};
       const gpu = (raw.gpu as Record<string, unknown> | undefined) ?? {};
       const assets = (raw.assets as Record<string, unknown> | undefined) ?? {};
+      const mlRaw = (raw.mlPack as Record<string, unknown> | undefined) ?? {};
       const paths = (raw.paths as Record<string, string> | undefined) ?? {};
       const platRaw = String(raw.platform ?? 'win32');
       const platform = platRaw.includes('darwin') ? 'macos' : platRaw.includes('linux') ? 'linux' : 'windows';
-      const vramMb = Number(gpu.vramMb ?? 0);
+      const vramMb = Number(mlRaw.vramMb ?? gpu.vramMb ?? 0);
+      const gpuAvail = Boolean(mlRaw.gpuAvailable ?? (gpu.cudaAvailable || gpu.nvidiaSmiDetected));
+      const gpuName = String(mlRaw.gpuName ?? gpu.deviceName ?? (gpuAvail ? 'NVIDIA GPU' : ''));
+      const torchInstalled = Boolean(mlRaw.torchInstalled ?? gpu.torchInstalled);
+      const torchVersion = mlRaw.torchVersion ? String(mlRaw.torchVersion) : undefined;
+      const cudaAvailable = Boolean(mlRaw.cudaAvailable ?? mlRaw.torchCudaReady ?? (torchInstalled && gpu.cudaAvailable));
+      const missingPackages = Array.isArray(mlRaw.missingPackages) ? mlRaw.missingPackages.map(String) : [];
+      const missingCheckpoints = Array.isArray(mlRaw.missingCheckpoints)
+        ? mlRaw.missingCheckpoints.map(String)
+        : Array.isArray(mlRaw.missingMlFiles)
+          ? mlRaw.missingMlFiles.map(String)
+          : Array.isArray(assets.missingMlFiles)
+            ? assets.missingMlFiles.map(String)
+            : [];
+      const modelsInstalled = Boolean(mlRaw.modelsInstalled ?? assets.mlPackReady);
+      const mlReady = Boolean(mlRaw.ready ?? (modelsInstalled && cudaAvailable));
+      const sdtCodeReady = mlRaw.sdtCodeReady !== undefined ? Boolean(mlRaw.sdtCodeReady) : modelsInstalled;
+      const sdtContentReady = mlRaw.sdtContentReady !== undefined ? Boolean(mlRaw.sdtContentReady) : modelsInstalled;
+      const sdtWeightsOnly =
+        mlRaw.sdtWeightsReady !== undefined
+          ? Boolean(mlRaw.sdtWeightsReady)
+          : !missingCheckpoints.some((m) => m.toLowerCase().includes('sdt')) && modelsInstalled;
+      const sdtReady = sdtCodeReady && sdtWeightsOnly && sdtContentReady;
+      const recogReady =
+        mlRaw.recognisersReady !== undefined
+          ? Boolean(mlRaw.recognisersReady)
+          : !missingCheckpoints.some((m) => m.toLowerCase().includes('recog')) && modelsInstalled;
+
       return {
         connection: 'live',
         endpoint: this.baseUrl,
         platform,
         gpu: {
-          available: Boolean(gpu.cudaAvailable || gpu.nvidiaSmiDetected),
-          name: String(gpu.deviceName ?? 'NVIDIA GPU'),
+          available: gpuAvail,
+          name: gpuName || 'No NVIDIA GPU',
           vramGb: Number((vramMb / 1024).toFixed(1)),
           cudaVersion: gpu.driverVersion ? `Driver ${String(gpu.driverVersion)}` : undefined,
         },
         sidecar: {
           installed: true,
           healthy: raw.status === 'ok',
-          version: `Python ${py.version ?? '3.12'} · Sidecar ${String(raw.sidecarVersion ?? '0.1.1')}`,
+          version: `Python ${py.version ?? '3.12'} · Sidecar ${String(raw.sidecarVersion ?? '0.1.2')}`,
           path: py.executable ?? '',
           detailZh: '本地 Python Sidecar 引擎运行正常。',
           detailEn: 'Local Python sidecar engine is healthy.',
@@ -450,15 +546,17 @@ export class HolographApiClient {
           version: String(tex.version ?? (tex.available ? 'XeLaTeX Ready' : 'XeLaTeX Missing')),
           pandocVersion: pandoc.available ? 'Pandoc Ready' : 'Missing',
           path: String(tex.binDir ?? ''),
-          packagesVerified: DEFAULT_OFFLINE_HEALTH.xelatex.packagesVerified,
-          detailZh: tex.available ? 'XeLaTeX 与 kpsewhich 检测正常。' : '未检测到 XeLaTeX，请检查内置 TinyTeX。',
-          detailEn: tex.available ? 'XeLaTeX & kpsewhich verified.' : 'XeLaTeX not found; check bundled TinyTeX.',
+          packagesVerified: Array.isArray(tex.packagesVerified)
+            ? tex.packagesVerified.map(String)
+            : DEFAULT_OFFLINE_HEALTH.xelatex.packagesVerified,
+          detailZh: tex.available ? 'XeLaTeX 与 kpsewhich 检测正常。' : '未检测到 XeLaTeX，请点击下方一键安装 TinyTeX。',
+          detailEn: tex.available ? 'XeLaTeX & kpsewhich verified.' : 'XeLaTeX not found; use One-Click Install TinyTeX.',
         },
         presetPack: {
           installed: Boolean(assets.presetPackInstalled),
           healthy: Boolean(assets.renderDataReady),
           version: 'data-v1 (holograph-data-v1.tar.gz)',
-          path: paths.dataRoot ?? DEFAULT_OFFLINE_HEALTH.presetPack.path,
+          path: paths.dataRoot ?? '',
           sizeMb: 202,
           presetsInstalled: Number(assets.presetsReadyCount ?? 0),
           presetsTotal: Number(assets.presetsTotalCount ?? 15),
@@ -471,20 +569,44 @@ export class HolographApiClient {
             : DEFAULT_OFFLINE_HEALTH.presetPack.detailEn,
         },
         mlPack: {
-          installed: Boolean(assets.mlPackReady),
-          healthy: Boolean(assets.mlPackReady && gpu.torchInstalled),
-          version: 'PyTorch CUDA + SDT + holograph-models-v1',
-          path: paths.modelsDir ?? DEFAULT_OFFLINE_HEALTH.mlPack.path,
-          sizeMb: 3500,
-          torchCudaReady: Boolean(gpu.torchInstalled && gpu.cudaAvailable),
-          sdtWeightsReady: Boolean(assets.mlPackReady),
-          recognisersReady: Boolean(assets.mlPackReady),
-          detailZh: DEFAULT_OFFLINE_HEALTH.mlPack.detailZh,
-          detailEn: DEFAULT_OFFLINE_HEALTH.mlPack.detailEn,
+          installed: mlReady,
+          healthy: mlReady,
+          version: String(mlRaw.version ?? 'PyTorch CUDA + SDT + holograph-models-v1'),
+          path: String(mlRaw.path ?? paths.modelsDir ?? ''),
+          sizeMb: Number(mlRaw.sizeMb ?? 3500),
+          torchInstalled,
+          torchVersion,
+          torchCudaReady: cudaAvailable,
+          sdtCodeReady,
+          sdtWeightsReady: sdtReady,
+          sdtContentReady,
+          recognisersReady: recogReady,
+          modelsInstalled,
+          ready: mlReady,
+          missingPackages,
+          missingCheckpoints,
+          reason: mlRaw.reason ? String(mlRaw.reason) : undefined,
+          detailZh: mlRaw.detailZh
+            ? String(mlRaw.detailZh)
+            : mlReady
+              ? 'PyTorch CUDA、SDT 生成权重与汉字识别模型均已就绪，可直接训练个人字迹。'
+              : mlRaw.reason
+                ? String(mlRaw.reason)
+                : DEFAULT_OFFLINE_HEALTH.mlPack.detailZh,
+          detailEn: mlRaw.detailEn
+            ? String(mlRaw.detailEn)
+            : mlReady
+              ? 'PyTorch CUDA, SDT weights, and character recognisers are ready for personal hand training.'
+              : mlRaw.reason
+                ? String(mlRaw.reason)
+                : DEFAULT_OFFLINE_HEALTH.mlPack.detailEn,
         },
       };
     } catch {
-      return { ...DEFAULT_OFFLINE_HEALTH, endpoint: this.baseUrl };
+      return {
+        ...DEFAULT_OFFLINE_HEALTH,
+        endpoint: this.bridge.isDesktopRuntime() ? '' : this.baseUrl,
+      };
     }
   }
 
@@ -532,7 +654,7 @@ export class HolographApiClient {
       const raw = await this.requestJson<{
         presets?: Array<{ id?: string; slug?: string; installed?: boolean }>;
         profiles?: Array<Record<string, unknown>>;
-      }>('/hands', { method: 'GET' }, 3000);
+      }>('/hands', { method: 'GET' }, 10_000);
 
       const installedMap = new Map<string, boolean>();
       for (const p of raw.presets ?? []) {
@@ -555,7 +677,7 @@ export class HolographApiClient {
 
   async listPapers(): Promise<PaperTemplate[]> {
     try {
-      const raw = await this.requestJson<{ papers?: Array<Record<string, unknown>> }>('/papers', { method: 'GET' }, 2500);
+      const raw = await this.requestJson<{ papers?: Array<Record<string, unknown>> }>('/papers', { method: 'GET' }, 10_000);
       if (!Array.isArray(raw.papers) || raw.papers.length === 0) return PAPER_TEMPLATES;
       const byId = new Map(PAPER_TEMPLATES.map((p) => [p.id, p]));
       return raw.papers.map((item) => {
@@ -598,7 +720,7 @@ export class HolographApiClient {
       const raw = await this.requestJson<{ templates?: Array<Record<string, unknown>> }>(
         '/templates',
         { method: 'GET' },
-        3000,
+        10_000,
       );
       if (!Array.isArray(raw.templates) || raw.templates.length === 0) return COURSE_TEMPLATES;
       return raw.templates.map((tpl) => ({
@@ -1203,7 +1325,7 @@ export class HolographApiClient {
   }
 
   async installPresetPack(
-    params: { action: 'download' | 'import_file'; url?: string; filePath?: string },
+    params: { action: 'download' | 'import_file'; url?: string; filePath?: string; mirrorMode?: MirrorPreset },
     callbacks?: AssetJobCallbacks,
   ): Promise<{ simulated: boolean }> {
     try {
@@ -1215,6 +1337,7 @@ export class HolographApiClient {
             action: params.action,
             url: params.url || null,
             filePath: params.filePath || null,
+            mirror: params.mirrorMode === 'official' ? 'official' : params.mirrorMode === 'cn' ? 'cn' : 'auto',
           }),
           signal: callbacks?.signal,
         },
@@ -1242,31 +1365,27 @@ export class HolographApiClient {
       return { simulated: false };
     } catch (err) {
       if (err instanceof SidecarApiError) throw err;
-      return { simulated: true };
+      throw new SidecarApiError(
+        503,
+        'SIDECAR_OFFLINE',
+        'Python 本地引擎未连接，无法下载预设数据包。',
+        '请先点击上方“立即启动”或“一键下载安装 / 修复引擎”。',
+      );
     }
   }
 
-  async manageMlPack(
-    params: {
-      action: 'status' | 'download_models' | 'configure_sdt' | 'install_torch_cuda';
-      modelsUrl?: string;
-      modelsFilePath?: string;
-      sdtDir?: string;
-      sdtDataDir?: string;
-    },
+  async installTinytexViaSidecar(
+    params?: { mirror?: string; mirrorMode?: MirrorPreset },
     callbacks?: AssetJobCallbacks,
-  ): Promise<{ simulated: boolean }> {
+  ): Promise<void> {
     try {
       const initRes = await this.requestJson<Record<string, unknown>>(
-        '/assets/ml-pack',
+        '/assets/tinytex',
         {
           method: 'POST',
           body: JSON.stringify({
-            action: params.action,
-            modelsUrl: params.modelsUrl ?? null,
-            modelsFilePath: params.modelsFilePath ?? null,
-            sdtDir: params.sdtDir ?? null,
-            sdtDataDir: params.sdtDataDir ?? null,
+            mirror: params?.mirrorMode === 'official' ? 'official' : params?.mirrorMode === 'cn' ? 'cn' : 'auto',
+            url: params?.mirror || null,
           }),
           signal: callbacks?.signal,
         },
@@ -1283,7 +1402,71 @@ export class HolographApiClient {
             onProgress: (p) => {
               const frac = Number(p.progress ?? 0);
               const pct = frac <= 1 ? Math.round(frac * 100) : Math.round(frac);
-              callbacks?.onProgress?.(pct, String(p.stageLabel ?? 'Installing ML extension pack…'));
+              const metrics = (p.metrics as Record<string, unknown> | undefined) ?? {};
+              const speed = metrics.mbPerSec !== undefined ? Number(metrics.mbPerSec) : undefined;
+              callbacks?.onProgress?.(pct, String(p.stageLabel ?? 'Installing TinyTeX…'), speed);
+            },
+            onLog: callbacks?.onLog,
+          },
+        );
+      }
+    } catch (err) {
+      if (err instanceof SidecarApiError) throw err;
+      throw new SidecarApiError(
+        503,
+        'SIDECAR_OFFLINE',
+        'Python 本地引擎未连接，无法通过 Sidecar 安装 TinyTeX。',
+        '请先启动或修复本地 Python 引擎。',
+      );
+    }
+  }
+
+  async manageMlPack(
+    params: {
+      action: 'status' | 'install_all' | 'download_models' | 'configure_sdt' | 'install_torch_cuda';
+      mirrorMode?: MirrorPreset;
+      pypiIndexUrl?: string;
+      cudaIndexUrl?: string;
+      modelsUrl?: string;
+      modelsFilePath?: string;
+      sdtDir?: string;
+      sdtDataDir?: string;
+    },
+    callbacks?: AssetJobCallbacks,
+  ): Promise<{ simulated: boolean }> {
+    try {
+      const initRes = await this.requestJson<Record<string, unknown>>(
+        '/assets/ml-pack',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            action: params.action,
+            mirror: params.mirrorMode === 'official' ? 'official' : params.mirrorMode === 'cn' ? 'cn' : 'auto',
+            pipMirror: params.pypiIndexUrl || null,
+            cudaIndexUrl: params.cudaIndexUrl || null,
+            modelsUrl: params.modelsUrl || null,
+            modelsFilePath: params.modelsFilePath || null,
+            sdtDir: params.sdtDir || null,
+            sdtDataDir: params.sdtDataDir || null,
+          }),
+          signal: callbacks?.signal,
+        },
+        30_000,
+      );
+      if (initRes.jobId) {
+        const jobId = String(initRes.jobId);
+        callbacks?.onJobStart?.(jobId);
+        await this.awaitJobSse(
+          jobId,
+          initRes.eventsUrl ? String(initRes.eventsUrl) : undefined,
+          {
+            signal: callbacks?.signal,
+            onProgress: (p) => {
+              const frac = Number(p.progress ?? 0);
+              const pct = frac <= 1 ? Math.round(frac * 100) : Math.round(frac);
+              const metrics = (p.metrics as Record<string, unknown> | undefined) ?? {};
+              const speed = metrics.mbPerSec !== undefined ? Number(metrics.mbPerSec) : undefined;
+              callbacks?.onProgress?.(pct, String(p.stageLabel ?? 'Installing ML extension pack…'), speed);
             },
             onLog: callbacks?.onLog,
           },
@@ -1292,13 +1475,18 @@ export class HolographApiClient {
       return { simulated: false };
     } catch (err) {
       if (err instanceof SidecarApiError) throw err;
-      return { simulated: true };
+      throw new SidecarApiError(
+        503,
+        'SIDECAR_OFFLINE',
+        'Python 本地引擎未连接，无法安装个人字迹训练扩展包。',
+        '请先启动或一键修复上方 Python 本地引擎，再安装训练扩展包。',
+      );
     }
   }
 
   async getStorageDirectories(): Promise<StorageDirectories | null> {
     try {
-      const raw = await this.requestJson<Record<string, unknown>>('/settings/paths', { method: 'GET' }, 3000);
+      const raw = await this.requestJson<Record<string, unknown>>('/settings/paths', { method: 'GET' }, 10_000);
       const freeBytes = Number(raw.freeBytes ?? 0);
       const usageBytes = Number(raw.diskUsageBytes ?? 0);
       return {

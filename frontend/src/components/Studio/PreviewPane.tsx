@@ -445,7 +445,18 @@ export const PreviewPane: React.FC = () => {
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <Info size={14} style={{ color: 'var(--accent)', flexShrink: 0 }} />
             <span>
-              <strong>{t.preview.offlineBannerTitle}</strong> · {t.preview.offlineBannerDesc}
+              {health?.connection === 'starting' ? (
+                <>
+                  <strong>{t.app.statusStarting}</strong> ·{' '}
+                  {settings.language === 'zh-CN'
+                    ? '内置 Python 本地引擎正在初始化（首次启动可能需 10–30 秒），就绪后将自动切换为真实手写渲染。'
+                    : 'Local Python engine is booting (first launch may take 10–30s); live rendering will activate automatically.'}
+                </>
+              ) : (
+                <>
+                  <strong>{t.preview.offlineBannerTitle}</strong> · {t.preview.offlineBannerDesc}
+                </>
+              )}
             </span>
           </div>
         </div>

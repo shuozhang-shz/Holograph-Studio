@@ -8,21 +8,41 @@ and switching cwd to the user's writable HOLOGRAPH_DATA_ROOT.
 from __future__ import annotations
 
 import glob
+import importlib.util
+import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 from typing import Any
 
-from .config import StudioConfig, detect_repo_root
+from .config import StudioConfig, clean_win_path, detect_repo_root
 
 _PATCHED = False
 _ACTIVE_CONFIG: StudioConfig | None = None
 _ACTIVE_TEXMATH_CACHE: str = "data/p6/texmath_cache.pkl"
 _ACTIVE_GLYPHSHEET_P11: Path | None = None
 _ACTIVE_HEADER_LAYOUT: dict[str, Any] = {"align": "right", "pos": None}
+
+_PROBE_LOCK = threading.Lock()
+_TEX_CACHE: tuple[str | None, float, dict[str, Any]] | None = None
+_PANDOC_CACHE: tuple[str | None, float, dict[str, Any]] | None = None
+_GPU_CACHE: tuple[str, float, dict[str, Any]] | None = None
+_PROBE_TTL_SEC = 20.0
+
+
+def invalidate_probe_caches() -> None:
+    """Clear cached TeX, Pandoc, and GPU/PyTorch probe results immediately after runtime/asset changes."""
+    global _TEX_CACHE, _PANDOC_CACHE, _GPU_CACHE
+    with _PROBE_LOCK:
+        _TEX_CACHE = None
+        _PANDOC_CACHE = None
+        _GPU_CACHE = None
 
 
 def set_active_header_layout(align: str = "right", pos: dict[str, float] | None = None) -> None:
@@ -72,9 +92,10 @@ def _tex_exe(name: str) -> str:
 
 def is_valid_texbin(directory: str | Path | None) -> bool:
     """Verify BOTH xelatex and kpsewhich exist in directory."""
-    if not directory:
+    cleaned = clean_win_path(directory)
+    if not cleaned:
         return False
-    p = Path(directory)
+    p = Path(cleaned)
     return (p / _tex_exe("xelatex")).is_file() and (p / _tex_exe("kpsewhich")).is_file()
 
 
@@ -90,8 +111,8 @@ def discover_texbin(config: StudioConfig) -> str | None:
     )
 
     candidates: list[str | Path | None] = [
-        config.tex_bin_dir,
-        os.environ.get("FN_TEXBIN"),
+        clean_win_path(config.tex_bin_dir),
+        clean_win_path(os.environ.get("FN_TEXBIN")),
     ]
 
     # Bundled TinyTeX in repo, resources, or user data_root
@@ -99,7 +120,7 @@ def discover_texbin(config: StudioConfig) -> str | None:
         repo_root / "runtime" / "tinytex" / "bin",
         config.data_root / "runtime" / "tinytex" / "bin",
         config.vendor_dir.parent.parent / "runtime" / "tinytex" / "bin",
-        Path(sys.executable).resolve().parent.parent / "tinytex" / "bin",
+        Path(clean_win_path(sys.executable) or sys.executable).resolve().parent.parent / "tinytex" / "bin",
     ):
         for sub in plat_subdirs:
             candidates.append(base / sub)
@@ -133,13 +154,16 @@ def discover_texbin(config: StudioConfig) -> str | None:
             candidates.extend(sorted(glob.glob(pat), reverse=True))
 
     for cand in candidates:
-        if is_valid_texbin(cand):
-            return str(Path(cand).resolve())
+        cleaned = clean_win_path(cand)
+        if cleaned and is_valid_texbin(cleaned):
+            resolved = str(Path(cleaned).resolve())
+            return clean_win_path(resolved) or resolved
     return None
 
 
 def configure_isolated_tex_env(texbin_dir: str, config: StudioConfig) -> None:
     """Set FN_TEXBIN and isolate bundled TinyTeX TEXMF trees if TinyTeX root is detected."""
+    texbin_dir = clean_win_path(texbin_dir) or texbin_dir
     os.environ["FN_TEXBIN"] = texbin_dir
     tb = Path(texbin_dir)
     # Check if <root>/bin/<arch> has a sibling texmf-dist (bundled TinyTeX layout)
@@ -171,12 +195,13 @@ def configure_isolated_tex_env(texbin_dir: str, config: StudioConfig) -> None:
 
 
 def _resolve_existing_exe(cand: str | None) -> str | None:
-    if not cand:
+    cleaned = clean_win_path(cand)
+    if not cleaned:
         return None
-    if os.path.isfile(cand):
-        return str(Path(cand).resolve())
-    if os.name == "nt" and not cand.lower().endswith(".exe") and os.path.isfile(cand + ".exe"):
-        return str(Path(cand + ".exe").resolve())
+    if os.path.isfile(cleaned):
+        return clean_win_path(str(Path(cleaned).resolve()))
+    if os.name == "nt" and not cleaned.lower().endswith(".exe") and os.path.isfile(cleaned + ".exe"):
+        return clean_win_path(str(Path(cleaned + ".exe").resolve()))
     return None
 
 
@@ -196,12 +221,19 @@ def discover_pandoc(config: StudioConfig) -> str | None:
     return None
 
 
-def probe_tex(texbin_dir: str | None) -> dict[str, Any]:
-    """Inspect XeLaTeX version, kpsewhich availability, core OTF fonts, and key packages."""
-    if not is_valid_texbin(texbin_dir):
-        return {
+def probe_tex(texbin_dir: str | None, *, force_refresh: bool = False) -> dict[str, Any]:
+    """Inspect XeLaTeX version, kpsewhich availability, core OTF fonts, and key packages (TTL cached)."""
+    global _TEX_CACHE
+    norm_dir = clean_win_path(texbin_dir)
+    if not force_refresh:
+        with _PROBE_LOCK:
+            if _TEX_CACHE is not None and _TEX_CACHE[0] == norm_dir and (time.monotonic() - _TEX_CACHE[1]) < _PROBE_TTL_SEC:
+                return dict(_TEX_CACHE[2])
+
+    if not is_valid_texbin(norm_dir):
+        res = {
             "available": False,
-            "binDir": texbin_dir or "",
+            "binDir": norm_dir or "",
             "xelatex": "",
             "kpsewhich": "",
             "version": "",
@@ -209,10 +241,13 @@ def probe_tex(texbin_dir: str | None) -> dict[str, Any]:
             "missingFonts": list(REQUIRED_TEX_FONTS),
             "packagesVerified": [],
         }
+        with _PROBE_LOCK:
+            _TEX_CACHE = (norm_dir, time.monotonic(), res)
+        return dict(res)
 
-    assert texbin_dir is not None
-    xe = str(Path(texbin_dir) / _tex_exe("xelatex"))
-    kp = str(Path(texbin_dir) / _tex_exe("kpsewhich"))
+    assert norm_dir is not None
+    xe = str(Path(norm_dir) / _tex_exe("xelatex"))
+    kp = str(Path(norm_dir) / _tex_exe("kpsewhich"))
 
     version = ""
     try:
@@ -222,34 +257,35 @@ def probe_tex(texbin_dir: str | None) -> dict[str, Any]:
     except Exception:
         pass
 
+    # Query fonts + packages in ONE single kpsewhich subprocess call (cuts cold /health latency in half!)
+    pkg_files = [f"{p}.sty" if p != "standalone" else "standalone.cls" for p in CORE_TEX_PACKAGES]
     fonts_ok: list[str] = []
     missing_fonts: list[str] = []
+    pkgs_ok: list[str] = []
     try:
-        r = subprocess.run([kp, *REQUIRED_TEX_FONTS], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15, **no_window_kwargs())
-        found_lines = [ln.strip() for ln in r.stdout.splitlines() if ln.strip()]
-        found_names = {Path(ln).name.lower() for ln in found_lines}
+        r = subprocess.run(
+            [kp, *REQUIRED_TEX_FONTS, *pkg_files],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=15,
+            **no_window_kwargs(),
+        )
+        found_names = {Path(ln.strip()).name.lower() for ln in r.stdout.splitlines() if ln.strip()}
         for f in REQUIRED_TEX_FONTS:
             if f.lower() in found_names:
                 fonts_ok.append(f)
             else:
                 missing_fonts.append(f)
-    except Exception:
-        missing_fonts = list(REQUIRED_TEX_FONTS)
-
-    pkg_files = [f"{p}.sty" if p != "standalone" else "standalone.cls" for p in CORE_TEX_PACKAGES]
-    pkgs_ok: list[str] = []
-    try:
-        r = subprocess.run([kp, *pkg_files], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15, **no_window_kwargs())
-        found_names = {Path(ln.strip()).name.lower() for ln in r.stdout.splitlines() if ln.strip()}
         for pkg, fname in zip(CORE_TEX_PACKAGES, pkg_files):
             if fname.lower() in found_names:
                 pkgs_ok.append(pkg)
     except Exception:
-        pass
+        missing_fonts = list(REQUIRED_TEX_FONTS)
 
-    return {
+    res = {
         "available": True,
-        "binDir": texbin_dir,
+        "binDir": norm_dir,
         "xelatex": xe,
         "kpsewhich": kp,
         "version": version or "XeLaTeX",
@@ -257,28 +293,127 @@ def probe_tex(texbin_dir: str | None) -> dict[str, Any]:
         "missingFonts": missing_fonts,
         "packagesVerified": pkgs_ok,
     }
+    with _PROBE_LOCK:
+        _TEX_CACHE = (norm_dir, time.monotonic(), res)
+    return dict(res)
 
 
-def probe_pandoc(pandoc_path: str | None) -> dict[str, Any]:
+def probe_pandoc(pandoc_path: str | None, *, force_refresh: bool = False) -> dict[str, Any]:
+    global _PANDOC_CACHE
     resolved = _resolve_existing_exe(pandoc_path)
+    if not force_refresh:
+        with _PROBE_LOCK:
+            if _PANDOC_CACHE is not None and _PANDOC_CACHE[0] == resolved and (time.monotonic() - _PANDOC_CACHE[1]) < _PROBE_TTL_SEC:
+                return dict(_PANDOC_CACHE[2])
     if not resolved:
-        return {"available": False, "path": "", "version": ""}
-    ver = ""
+        res = {"available": False, "path": "", "version": ""}
+    else:
+        ver = ""
+        try:
+            r = subprocess.run([resolved, "--version"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=8, **no_window_kwargs())
+            if r.returncode == 0 and r.stdout:
+                ver = r.stdout.splitlines()[0].strip()
+        except Exception:
+            pass
+        res = {"available": True, "path": resolved, "version": ver or "pandoc"}
+    with _PROBE_LOCK:
+        _PANDOC_CACHE = (resolved, time.monotonic(), res)
+    return dict(res)
+
+
+def _probe_torch_isolated(ml_site_packages: Path | None) -> dict[str, Any]:
+    """Probe torch & ML helper packages cleanly in an isolated child process.
+
+    Avoids loading ~400 MB of CUDA DLLs into the FastAPI sidecar process AND avoids stale
+    sys.modules['torch'] caching right after replacing CPU torch with CUDA torch.
+    """
+    has_torch_dir = (ml_site_packages is not None and (ml_site_packages / "torch").is_dir()) or (
+        importlib.util.find_spec("torch") is not None
+    )
+    ml_sp_str = str(ml_site_packages) if (ml_site_packages and ml_site_packages.is_dir()) else ""
+    if not has_torch_dir and not ml_sp_str:
+        return {
+            "torchInstalled": False,
+            "torchVersion": "",
+            "cudaAvailable": False,
+            "cudaVersion": "",
+            "deviceName": "",
+            "vramMb": 0,
+            "installedPackages": {},
+            "missingPackages": ["torch-cuda", "torchvision", "easydict", "einops", "pyyaml", "lmdb", "pillow-heif", "six"],
+        }
+
+    probe_code = (
+        "import importlib.util, json, sys\n"
+        "sp = sys.argv[1]\n"
+        "if sp and sp not in sys.path: sys.path.append(sp)\n"
+        "out = {'torchInstalled': False, 'torchVersion': '', 'cudaAvailable': False, 'cudaVersion': '', "
+        "'deviceName': '', 'vramMb': 0, 'installedPackages': {}}\n"
+        "for mod, pkg in [('torchvision','torchvision'),('easydict','easydict'),('einops','einops'),"
+        "('yaml','pyyaml'),('lmdb','lmdb'),('pillow_heif','pillow-heif'),('six','six')]:\n"
+        "    out['installedPackages'][pkg] = importlib.util.find_spec(mod) is not None\n"
+        "try:\n"
+        "    import torch\n"
+        "    out['torchInstalled'] = True\n"
+        "    out['torchVersion'] = getattr(torch, '__version__', '')\n"
+        "    out['cudaVersion'] = getattr(torch.version, 'cuda', None) or ''\n"
+        "    out['cudaAvailable'] = bool(torch.cuda.is_available())\n"
+        "    if out['cudaAvailable']:\n"
+        "        out['deviceName'] = torch.cuda.get_device_name(0)\n"
+        "        out['vramMb'] = int(torch.cuda.get_device_properties(0).total_memory // (1024 * 1024))\n"
+        "except Exception as e:\n"
+        "    out['torchError'] = str(e)\n"
+        "print(json.dumps(out))\n"
+    )
     try:
-        r = subprocess.run([resolved, "--version"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=8, **no_window_kwargs())
-        if r.returncode == 0 and r.stdout:
-            ver = r.stdout.splitlines()[0].strip()
+        r = subprocess.run(
+            [sys.executable, "-c", probe_code, ml_sp_str],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=15,
+            **no_window_kwargs(),
+        )
+        if r.returncode == 0 and r.stdout.strip():
+            data = json.loads(r.stdout.strip().splitlines()[-1])
+            missing: list[str] = []
+            if not data.get("torchInstalled") or not data.get("cudaAvailable"):
+                missing.append("torch-cuda")
+            for pkg in ("torchvision", "easydict", "einops", "pyyaml", "lmdb", "pillow-heif", "six"):
+                if not (data.get("installedPackages") or {}).get(pkg, False):
+                    missing.append(pkg)
+            data["missingPackages"] = missing
+            return data
     except Exception:
         pass
-    return {"available": True, "path": resolved, "version": ver or "pandoc"}
+    return {
+        "torchInstalled": False,
+        "torchVersion": "",
+        "cudaAvailable": False,
+        "cudaVersion": "",
+        "deviceName": "",
+        "vramMb": 0,
+        "installedPackages": {},
+        "missingPackages": ["torch-cuda", "torchvision", "easydict", "einops", "pyyaml", "lmdb", "pillow-heif"],
+    }
 
 
-def probe_gpu() -> dict[str, Any]:
-    """Detect NVIDIA GPU via nvidia-smi and PyTorch CUDA readiness without failing on CPU-only machines."""
+def probe_gpu(config: StudioConfig | None = None, *, force_refresh: bool = False) -> dict[str, Any]:
+    """Detect NVIDIA GPU via nvidia-smi and PyTorch CUDA readiness cleanly (TTL cached)."""
+    global _GPU_CACHE
+    cfg = config or _ACTIVE_CONFIG
+    ml_sp = cfg.ml_site_packages if cfg is not None else None
+    cache_key = str(ml_sp or "")
+    if not force_refresh:
+        with _PROBE_LOCK:
+            if _GPU_CACHE is not None and _GPU_CACHE[0] == cache_key and (time.monotonic() - _GPU_CACHE[1]) < _PROBE_TTL_SEC:
+                return dict(_GPU_CACHE[2])
+
     nvidia_detected = False
     device_name = ""
     vram_mb = 0
     driver_version = ""
+    driver_cuda_version = ""
 
     nvsmi = shutil.which("nvidia-smi")
     if nvsmi:
@@ -300,39 +435,52 @@ def probe_gpu() -> dict[str, Any]:
                     driver_version = parts[2]
         except Exception:
             pass
+        if nvidia_detected:
+            try:
+                r2 = subprocess.run(
+                    [nvsmi],
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                    **no_window_kwargs(),
+                )
+                if r2.returncode == 0:
+                    m_cu = re.search(r"CUDA(?:\s+UMD)?\s+Version:\s*([0-9]+\.[0-9]+)", r2.stdout)
+                    if m_cu:
+                        driver_cuda_version = m_cu.group(1)
+            except Exception:
+                pass
 
-    torch_installed = False
-    torch_version = ""
-    cuda_available = False
-    cuda_version = ""
-    try:
-        import torch
+    tp = _probe_torch_isolated(ml_sp)
+    torch_installed = bool(tp.get("torchInstalled"))
+    torch_version = str(tp.get("torchVersion") or "")
+    cuda_available = bool(tp.get("cudaAvailable"))
+    cuda_version = str(tp.get("cudaVersion") or "")
+    if cuda_available and not device_name:
+        device_name = str(tp.get("deviceName") or "")
+        vram_mb = int(tp.get("vramMb") or 0)
+        nvidia_detected = True
 
-        torch_installed = True
-        torch_version = getattr(torch, "__version__", "")
-        cuda_available = bool(torch.cuda.is_available())
-        cuda_version = getattr(torch.version, "cuda", None) or ""
-        if cuda_available and not device_name:
-            device_name = torch.cuda.get_device_name(0)
-            props = torch.cuda.get_device_properties(0)
-            vram_mb = int(props.total_memory // (1024 * 1024))
-            nvidia_detected = True
-    except Exception:
-        pass
-
-    return {
+    res = {
         "available": cuda_available or nvidia_detected,
         "cudaAvailable": cuda_available,
         "torchInstalled": torch_installed,
         "torchVersion": torch_version,
-        "cudaVersion": cuda_version or None,
+        "cudaVersion": cuda_version or driver_cuda_version or None,
+        "driverCudaVersion": driver_cuda_version or None,
         "nvidiaSmiDetected": nvidia_detected,
         "deviceName": device_name or ("CPU / Apple Silicon (Render-Only)" if sys.platform == "darwin" else "No NVIDIA GPU Detected"),
         "name": device_name or ("Apple Silicon / CPU" if sys.platform == "darwin" else "No NVIDIA GPU"),
         "vramMb": vram_mb,
         "vramGb": round(vram_mb / 1024.0, 1) if vram_mb else 0.0,
         "driverVersion": driver_version or None,
+        "missingPackages": list(tp.get("missingPackages") or []),
+        "installedPackages": dict(tp.get("installedPackages") or {}),
     }
+    with _PROBE_LOCK:
+        _GPU_CACHE = (cache_key, time.monotonic(), res)
+    return dict(res)
 
 
 def apply_upstream_shims(config: StudioConfig) -> None:
@@ -854,7 +1002,317 @@ def apply_upstream_shims(config: StudioConfig) -> None:
         p3_write.Doc.header = _studio_doc_header
         p3_write.Doc._studio_header_patched = True
 
+    # --- Patch 10: p3.homework.extract Windows-safe PDF extraction (close fitz.open + avoid spawn fork-bomb) ---
+    try:
+        import p3.homework as p3_homework
+
+        if not getattr(p3_homework, "_studio_extract_patched", False):
+            def _safe_extract_one(args):
+                import fitz
+                from p3.paper_pdf import centre_line_pairs
+
+                path, pno = args
+                with fitz.open(path) as doc:
+                    pg = doc[pno]
+                    ink, rules, lines, rule_x = p3_homework.page_paths(pg, with_lines=True)
+                    strokes = []
+                    for fill in ink:
+                        for rings in p3_homework.split_rings(fill):
+                            c = centre_line_pairs(rings)
+                            if c:
+                                strokes.append(c[0])
+                    strokes += lines
+                    if not strokes:
+                        strokes = p3_homework.raster_ink(pg)
+                    return {
+                        "file": os.path.basename(path),
+                        "page": pno,
+                        "size_mm": (pg.rect.width * p3_homework.PT_MM, pg.rect.height * p3_homework.PT_MM),
+                        "rules": rules,
+                        "rule_x": rule_x,
+                        "strokes": strokes,
+                    }
+
+            def _safe_extract(args):
+                import fitz
+
+                jobs = []
+                for p in sorted(glob.glob(os.path.join(args.pdfs, "*.pdf"))):
+                    with fitz.open(p) as doc:
+                        jobs += [(p, i) for i in range(doc.page_count)]
+                pages = []
+                # On Windows, multiprocessing.Pool spawns full Python interpreters (expensive + Defender scan);
+                # run cleanly in-process for small/medium homework sets or when procs <= 1.
+                if os.name == "nt" or getattr(args, "procs", 1) <= 1 or len(jobs) <= 8:
+                    for k, jb in enumerate(jobs):
+                        pages.append(_safe_extract_one(jb))
+                        if k % 5 == 0 or k + 1 == len(jobs):
+                            print(f"{k + 1}/{len(jobs)} pages", flush=True)
+                else:
+                    from multiprocessing import Pool
+
+                    with Pool(min(int(args.procs), len(jobs))) as pool:
+                        for k, r in enumerate(pool.imap_unordered(p3_homework._extract_one, jobs, chunksize=1)):
+                            pages.append(r)
+                            if k % 20 == 0 or k + 1 == len(jobs):
+                                print(f"{k + 1}/{len(jobs)} pages", flush=True)
+                pages.sort(key=lambda r: (r["file"], r["page"]))
+                with open(args.out_pages, "wb") as fp:
+                    pickle.dump(pages, fp)
+                print(f"{len(pages)} pages, {sum(len(p['strokes']) for p in pages)} strokes -> {args.out_pages}", flush=True)
+
+            p3_homework.extract = _safe_extract
+            p3_homework._studio_extract_patched = True
+    except Exception:
+        pass
+
+    # --- Patch 11: p11.build quiet subprocess (never flash console / inherit stdin) ---
+    try:
+        import p11.build as p11_build
+
+        if not getattr(p11_build, "_studio_subproc_patched", False):
+            _orig_p11_run = p11_build.subprocess.run
+
+            def _quiet_p11_run(*args, **kwargs):
+                if os.name == "nt":
+                    kwargs.setdefault("creationflags", getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000))
+                if "input" not in kwargs and "stdin" not in kwargs:
+                    kwargs["stdin"] = subprocess.DEVNULL
+                return _orig_p11_run(*args, **kwargs)
+
+            p11_build.subprocess.run = _quiet_p11_run
+            p11_build._studio_subproc_patched = True
+    except Exception:
+        pass
+
+    # --- Patch 12: p11.paper / p11.read resolve blank collection sheet PDFs from vendor_dir ---
+    # Upstream p11/read.py opens os.path.join("glyphsheet/p11", PDF_NAME[sh]) relative to cwd,
+    # which fails whenever cwd is HolographData instead of vendor/holograph.
+    try:
+        import p11.paper as p11_paper
+        import p11.read as p11_read
+
+        vendor_p11_dir = config.vendor_dir / "glyphsheet" / "p11"
+        if vendor_p11_dir.is_dir():
+            p11_paper.OUT = str(vendor_p11_dir)
+
+        if not getattr(p11_read, "_studio_read_pdf_patched", False):
+            def _studio_read_pdf(pdf, sheet=None):
+                import fitz
+                import numpy as np
+                from p11.paper import PDF_NAME, layout
+                from p3.paper import smooth
+                from p3.paper_pdf import assign, centre_line_pairs
+
+                given = sheet
+                docs, found, n_strokes, n_out = {}, [], 0, 0
+                blanks = {}
+                try:
+                    with fitz.open(pdf) as doc:
+                        for pi, page in enumerate(doc):
+                            paths = p11_read._paths(page)
+                            code = p11_read._page_code(paths)
+                            if code is None:
+                                if given is None or pi >= len(layout(given)):
+                                    print(f"page {pi + 1}: no page code, skipped", flush=True)
+                                    continue
+                                code = (given, pi)
+                            sh, pno = code
+                            sheet = sheet or sh
+                            if sh not in blanks:
+                                cand_vendor = vendor_p11_dir / PDF_NAME[sh]
+                                cand_cwd = Path("glyphsheet") / "p11" / PDF_NAME[sh]
+                                blank_path = cand_vendor if cand_vendor.is_file() else cand_cwd
+                                blanks[sh] = fitz.open(str(blank_path))
+                            printed = p11_read._printed(paths, p11_read._paths(blanks[sh][pno]))
+                            ink = [p for p, pr in zip(paths, printed) if not pr]
+                            strokes = []
+                            for kd, subs, w, *_ in ink:
+                                if kd == "f":
+                                    cl = centre_line_pairs(subs)
+                                    if cl:
+                                        strokes.append(cl)
+                                else:
+                                    strokes.append(subs)
+                            cells = layout(sh)[pno]["cells"]
+                            where = assign(strokes, cells)
+                            n_strokes += len(strokes)
+                            n_out += sum(w is None for w in where)
+                            by_cell = {}
+                            for s, i in zip(strokes, where):
+                                if i is not None:
+                                    by_cell.setdefault(i, []).extend(s)
+                            for i, c in enumerate(cells):
+                                S = by_cell.get(i)
+                                if not S:
+                                    continue
+                                u = c["w"] if c["kind"] == "box" else c["h"]
+                                st = [
+                                    [
+                                        [round((x - c["x"]) / u, 4), round((y - c["y"]) / u, 4), 0]
+                                        for x, y in smooth(np.asarray(p) * 10) / 10
+                                    ]
+                                    for p in S
+                                    if len(p)
+                                ]
+                                docs.setdefault(c["key"], p11_read._doc(c))["samples"].append(
+                                    {"strokes": st, "w": 0, "h": 0, "pointer": "pdf", "at": c["sample"]}
+                                )
+                            found.append(pno + 1)
+                finally:
+                    for bdoc in blanks.values():
+                        try:
+                            bdoc.close()
+                        except Exception:
+                            pass
+
+                for d in docs.values():
+                    d["samples"].sort(key=lambda s: s["at"])
+                print(
+                    f"{pdf}: pages {found} of {sheet}; {n_strokes} strokes, {n_strokes - n_out} placed, {n_out} outside every area",
+                    flush=True,
+                )
+                return sheet, docs, {"pages": found, "strokes": n_strokes, "outside": n_out}
+
+            p11_read.read_pdf = _studio_read_pdf
+            p11_read._studio_read_pdf_patched = True
+    except Exception:
+        pass
+
+    # --- Patch 13: TORCH_HOME isolation + offline SDT loader (skip wasted 44.7 MB resnet18 download) ---
+    # dailenson/SDT calls torchvision.models.resnet18(pretrained=True) inside SDT_Generator.__init__
+    # and Content_TR.__init__, immediately followed by _reset_parameters() and strict load_state_dict(ckpt).
+    # Patching load_sdt lazily ensures 100% offline, instant SDT loading with bit-identical weights.
+    os.environ.setdefault("TORCH_HOME", str(config.cache_dir / "torch"))
+    try:
+        import p3.write as p3_write
+
+        if not getattr(p3_write.Profile, "_studio_ensure_patched", False):
+            _orig_profile_ensure = p3_write.Profile.ensure
+
+            def _studio_profile_ensure(self, chars, *args, **kwargs):
+                cjk = self.gen.get("cjk") or {}
+                own_cjk = self.gen.get("own_cjk") or {}
+                need = [c for c in chars if "\u4e00" <= c <= "\u9fff" and not cjk.get(c) and not own_cjk.get(c)]
+                if need:
+                    apply_ml_worker_shims(config)
+                return _orig_profile_ensure(self, chars, *args, **kwargs)
+
+            p3_write.Profile.ensure = _studio_profile_ensure
+            p3_write.Profile._studio_ensure_patched = True
+    except Exception:
+        pass
+
     _PATCHED = True
+
+
+def apply_ml_worker_shims(config: StudioConfig) -> None:
+    """Apply GPU/SDT shims that touch torch/torchvision (called in worker_profile & lazily on SDT load)."""
+    os.environ.setdefault("TORCH_HOME", str(config.cache_dir / "torch"))
+    ml_sp = config.ml_site_packages
+    if ml_sp.is_dir() and str(ml_sp) not in sys.path:
+        sys.path.append(str(ml_sp))
+    try:
+        import inspect
+        import math
+        import p2.generate as p2_gen
+
+        if not getattr(p2_gen, "_studio_load_sdt_patched", False):
+            _orig_load_sdt = p2_gen.load_sdt
+
+            def _patch_sdt_temperature_inference() -> None:
+                import torch
+                from einops import rearrange
+                import models.model as sdt_model_mod
+                from models.gmm import get_seq_from_gmm
+
+                cls = sdt_model_mod.SDT_Generator
+                if getattr(cls, "_studio_temp_inference_patched", False):
+                    return
+                if len(inspect.signature(cls.inference).parameters) >= 5:
+                    cls._studio_temp_inference_patched = True
+                    return
+
+                def _sample_seq_from_gmm(gmm_pred, temp: float = 0.0):
+                    if temp is None or float(temp) <= 0.0:
+                        return get_seq_from_gmm(gmm_pred)
+                    tau = float(temp)
+                    gmm_pred = gmm_pred.reshape(-1, 123)
+                    z_pen_logits = gmm_pred[:, 0:3]
+                    z_pi_raw, z_mu1, z_mu2, z_s1_raw, z_s2_raw, z_corr_raw = torch.split(gmm_pred[:, 3:], 20, 1)
+                    pi = torch.softmax(z_pi_raw / tau, dim=-1)
+                    idx = torch.multinomial(pi, num_samples=1).squeeze(1)
+                    row = torch.arange(gmm_pred.shape[0], device=gmm_pred.device, dtype=torch.long)
+                    mu1 = z_mu1[row, idx]
+                    mu2 = z_mu2[row, idx]
+                    scale = math.sqrt(tau)
+                    s1 = torch.clamp(torch.exp(z_s1_raw[row, idx]), max=500.0) * scale
+                    s2 = torch.clamp(torch.exp(z_s2_raw[row, idx]), max=500.0) * scale
+                    rho = torch.tanh(z_corr_raw[row, idx]).clamp(-0.999, 0.999)
+                    z1 = torch.randn_like(mu1)
+                    z2 = torch.randn_like(mu2)
+                    next_x1 = mu1 + s1 * z1
+                    next_x2 = mu2 + s2 * (rho * z1 + torch.sqrt(1.0 - rho * rho) * z2)
+                    pen_probs = torch.softmax(z_pen_logits / max(tau, 1e-3), dim=-1)
+                    pen_idx = torch.multinomial(pen_probs, num_samples=1).squeeze(1)
+                    pen_state = torch.nn.functional.one_hot(pen_idx, num_classes=3).to(gmm_pred)
+                    return torch.cat([next_x1.unsqueeze(1), next_x2.unsqueeze(1), pen_state], dim=-1)
+
+                def _inference_with_temp(self, style_imgs, char_img, max_len, temp=0.0):
+                    batch_size, num_imgs, in_planes, h, w = style_imgs.shape
+                    style_imgs = style_imgs.view(-1, in_planes, h, w)
+                    style_embe = self.Feat_Encoder(style_imgs)
+                    feat_st = style_embe.reshape(batch_size * num_imgs, 512, -1).permute(2, 0, 1)
+                    feat_st_enc = self.add_position(feat_st)
+                    memory = self.base_encoder(feat_st_enc)
+                    memory_writer = rearrange(self.writer_head(memory), "t (b n) c -> (t n) b c", b=batch_size)
+                    memory_glyph = rearrange(self.glyph_head(memory), "t (b n) c -> (t n) b c", b=batch_size)
+
+                    char_emb = self.content_encoder(char_img)
+                    char_emb = torch.mean(char_emb, 0)
+                    src_tensor = torch.zeros(max_len + 1, batch_size, 512).to(char_emb)
+                    pred_sequence = torch.zeros(max_len, batch_size, 5).to(char_emb)
+                    src_tensor[0] = char_emb
+                    tgt_mask = sdt_model_mod.generate_square_subsequent_mask(sz=max_len + 1).to(char_emb)
+                    for i in range(max_len):
+                        src_tensor[i] = self.add_position(src_tensor[i], step=i)
+                        wri_hs = self.wri_decoder(src_tensor, memory_writer, tgt_mask=tgt_mask)
+                        hs = self.gly_decoder(wri_hs[-1], memory_glyph, tgt_mask=tgt_mask)
+                        output_hid = hs[-1][i]
+                        gmm_pred = self.EmbtoSeq(output_hid)
+                        pred_sequence[i] = _sample_seq_from_gmm(gmm_pred, temp)
+                        pen_state = pred_sequence[i, :, 2:]
+                        seq_emb = self.SeqtoEmb(pred_sequence[i])
+                        src_tensor[i + 1] = seq_emb
+                        if sum(pen_state[:, -1]) == batch_size:
+                            break
+                    return pred_sequence.transpose(0, 1)
+
+                cls.inference = _inference_with_temp
+                cls._studio_temp_inference_patched = True
+
+            def _offline_load_sdt(cfg_file, ckpt):
+                import torchvision.models as tv_models
+
+                orig_resnet18 = tv_models.resnet18
+
+                def _resnet18_no_download(*args, **kwargs):
+                    kwargs.pop("pretrained", None)
+                    kwargs["weights"] = None
+                    return orig_resnet18(*args, **kwargs)
+
+                tv_models.resnet18 = _resnet18_no_download
+                try:
+                    m = _orig_load_sdt(cfg_file, ckpt)
+                finally:
+                    tv_models.resnet18 = orig_resnet18
+                _patch_sdt_temperature_inference()
+                return m
+
+            p2_gen.load_sdt = _offline_load_sdt
+            p2_gen._studio_load_sdt_patched = True
+    except Exception:
+        pass
 
 
 def platform_name() -> str:

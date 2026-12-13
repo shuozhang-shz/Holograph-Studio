@@ -62,6 +62,33 @@ describe('TauriBridge', () => {
           return undefined;
         case 'get_platform_info':
           return { os: 'windows', arch: 'x86_64' };
+        case 'get_sidecar_diagnostics':
+          return {
+            status: 'running',
+            port: 51234,
+            error: null,
+            lastStderr: ['ready'],
+            pythonPath: 'E:\\Holograph Studio\\runtime\\python\\python.exe',
+            texBin: 'E:\\Holograph Studio\\runtime\\tinytex\\bin\\windows',
+            resourceDir: 'E:\\Holograph Studio',
+            dataRoot: 'E:\\HolographData',
+            pythonPresent: true,
+            tinytexPresent: true,
+          };
+        case 'install_python_runtime':
+          return {
+            component: 'python',
+            ok: true,
+            sidecar: { port: 51299, token: 'py-new-tok', status: 'running', running: true },
+          };
+        case 'install_tinytex_runtime':
+          return {
+            component: 'tinytex',
+            ok: true,
+            installDir: 'E:\\HolographData\\runtime\\tinytex',
+            sidecar: { port: 51300, token: 'tex-new-tok', status: 'running', running: true },
+            diagnostics: { texBin: 'E:\\HolographData\\runtime\\tinytex\\bin\\windows', tinytexPresent: true },
+          };
         default:
           throw new Error(`Unexpected IPC command: ${cmd}`);
       }
@@ -82,6 +109,8 @@ describe('TauriBridge', () => {
       status: 'running',
       running: true,
       apiVersion: 'v1',
+      lastError: null,
+      recentLogs: undefined,
     });
 
     const restarted = await bridge.restartSidecar();
@@ -114,5 +143,22 @@ describe('TauriBridge', () => {
       reveal: true,
     });
     expect(await bridge.getPlatformInfo()).toEqual({ os: 'windows', arch: 'x86_64', isTauri: true });
+
+    const diag = await bridge.getSidecarDiagnostics();
+    expect(diag).toMatchObject({
+      status: 'running',
+      port: 51234,
+      pythonPresent: true,
+      tinytexPresent: true,
+      lastStderr: ['ready'],
+    });
+
+    const pyInfo = await bridge.installPythonRuntime('cn');
+    expect(pyInfo?.port).toBe(51299);
+    expect(pyInfo?.token).toBe('py-new-tok');
+
+    const texRes = await bridge.installTinytexRuntime('cn');
+    expect(texRes.texBin).toBe('E:\\HolographData\\runtime\\tinytex\\bin\\windows');
+    expect(texRes.sidecar?.port).toBe(51300);
   });
 });

@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import importlib
 import json
 import runpy
 import sys
 from pathlib import Path
 
 from .config import StudioConfig
-from .runtime_shim import apply_upstream_shims
+from .runtime_shim import apply_ml_worker_shims, apply_upstream_shims
 
 
 def _run_pregen(name: str, count: int, variants: int) -> None:
@@ -18,11 +19,12 @@ def _run_pregen(name: str, count: int, variants: int) -> None:
 
     chars = common(count)
     prof = Profile(name, use_calib=False)
-    for i in range(0, len(chars), 500):
-        batch = chars[i : i + 500]
+    step_sz = min(200, max(20, len(chars)))
+    for i in range(0, len(chars), step_sz):
+        batch = chars[i : i + step_sz]
         prof.ensure(set(batch), variants=variants)
         have = sum(1 for c in chars if prof.gen["cjk"].get(c) or prof.gen["own_cjk"].get(c))
-        print(f"pregen progress: {min(i + 500, len(chars))}/{len(chars)} (cached {have})", flush=True)
+        print(f"pregen progress: {min(i + step_sz, len(chars))}/{len(chars)} (cached {have})", flush=True)
 
 
 def main() -> None:
@@ -50,6 +52,7 @@ def main() -> None:
         textures_dir=cfg_raw.get("textures_dir"),
     )
     apply_upstream_shims(config)
+    apply_ml_worker_shims(config)
 
     if not mod_argv:
         raise SystemExit("No target module given")
@@ -67,7 +70,11 @@ def main() -> None:
         return
 
     sys.argv = [target, *rest]
-    runpy.run_module(target, run_name="__main__")
+    mod = importlib.import_module(target)
+    if hasattr(mod, "main") and callable(mod.main):
+        mod.main()
+    else:
+        runpy.run_module(target, run_name="__main__")
 
 
 if __name__ == "__main__":

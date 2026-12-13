@@ -22,7 +22,7 @@ from .assets import inspect_assets
 from .config import StudioConfig
 from .errors import ApiError
 from .jobs import JobManager, JobRecord, utc_now_iso
-from .runtime_shim import no_window_kwargs, probe_gpu
+from .runtime_shim import discover_pandoc, discover_texbin, no_window_kwargs, probe_gpu
 
 SHEET_PDF_MAP: dict[str, str] = {
     "short_zh": "holograph_收集单_短表.pdf",
@@ -537,26 +537,112 @@ def import_holograph_hand(
 
 
 def _preflight_gpu_profiling(config: StudioConfig) -> None:
-    gpu = probe_gpu()
-    if not gpu["cudaAvailable"]:
+    assets = inspect_assets(config, force_refresh_gpu=True)
+    if not assets["cudaAvailable"]:
+        msg = (
+            f"当前安装了 CPU 版 PyTorch（{assets['torchVersion']}），需要替换为 CUDA 版才能本地建档。"
+            if assets["torchInstalled"] and assets["gpuAvailable"]
+            else "本地建档需要 NVIDIA GPU 及 CUDA 版 PyTorch，当前设备未就绪。"
+        )
         raise ApiError(
             "CUDA_UNAVAILABLE",
-            "本地建档需要 NVIDIA GPU 及 CUDA 版 PyTorch，当前设备未就绪。",
+            msg,
             status_code=400,
             hint=(
-                "若本机有 NVIDIA 显卡，请先在「设置与环境」安装 ML/CUDA 扩展包；"
+                "若本机有 NVIDIA 显卡，请在「设置与环境 -> 个人字迹训练扩展包」点击一键安装；"
                 "macOS 或无独立显卡设备可直接导入 Windows GPU 导出的 .holograph-hand 档案。"
             ),
-            details={"gpu": gpu},
+            details={
+                "gpuAvailable": assets["gpuAvailable"],
+                "gpuName": assets["gpuName"],
+                "torchInstalled": assets["torchInstalled"],
+                "torchVersion": assets["torchVersion"],
+                "missingPackages": assets["missingPackages"],
+            },
         )
-    assets = inspect_assets(config)
-    if not (assets["recognisersReady"] and assets["sdtWeightsReady"]):
+    if not assets["ready"]:
         raise ApiError(
             "ML_PACK_MISSING",
-            "建档所需的识别器或 SDT 模型权重尚未配置完整。",
+            assets["reason"] or "建档所需的 Python 依赖、识别器或 SDT 模型权重尚未配置完整。",
             status_code=400,
-            hint="请在「设置与环境 -> ML / CUDA 扩展包」完成模型下载与 SDT 权重配置。",
-            details={"missingMlFiles": assets["missingMlFiles"]},
+            hint="请在「设置与环境 -> 个人字迹训练扩展包」点击一键安装补全缺失组件。",
+            details={
+                "missingPackages": assets["missingPackages"],
+                "missingCheckpoints": assets["missingCheckpoints"],
+                "missingMlFiles": assets["missingMlFiles"],
+            },
+        )
+
+
+def _update_progress_from_training_log(
+    jobs: JobManager,
+    job: JobRecord,
+    line: str,
+    *,
+    stage: str,
+    base_progress: float,
+    end_progress: float,
+    total_finetune_steps: int = 1500,
+) -> None:
+    """Parse real upstream training stdout lines into smooth SSE progress updates."""
+    t = line.strip()
+    if not t:
+        return
+    span = max(0.01, end_progress - base_progress)
+
+    # p3.auto stage markers
+    stage_fracs = {
+        "[extract]": (0.04, "正在从作业 PDF 提取中心线笔画..."),
+        "[harvest]": (0.18, "正在使用双识别器切分并筛选清晰汉字..."),
+        "[style]": (0.34, "正在提取行距、字号与倾斜风格特征..."),
+        "[kit]": (0.44, "正在挑选 15 个风格参考汉字与基础字形..."),
+        "[finetune]": (0.50, "正在 GPU 上微调 SDT 中文解码器..."),
+        "[pools]": (0.78, "正在生成英文/数字/符号字形池并做识别器过滤..."),
+        "[measure]": (0.90, "正在统计行不规整度与公式布局目标..."),
+    }
+    for prefix, (frac, lbl) in stage_fracs.items():
+        if t.startswith(prefix):
+            jobs.update_progress(job, stage=stage, stage_label=lbl, progress=base_progress + span * frac)
+            return
+
+    # SDT finetune step progress: "step 250 train 1.234 test 1.456"
+    m_step = re.match(r"^step\s+(\d+)\s+train\s+([0-9.\-eE]+)\s+test\s+([0-9.\-eE]+)", t)
+    if m_step:
+        st_no = int(m_step.group(1))
+        tr_l, te_l = m_step.group(2), m_step.group(3)
+        frac = min(1.0, st_no / max(1, total_finetune_steps))
+        p_val = base_progress + span * (0.50 + 0.28 * frac) if stage == "prepare" else base_progress + span * (0.35 + 0.60 * frac)
+        jobs.update_progress(
+            job,
+            stage="finetune",
+            stage_label=f"SDT 微调训练中：第 {st_no}/{total_finetune_steps} 步（train={tr_l}, test={te_l}）",
+            progress=p_val,
+        )
+        return
+
+    # p3.calibrate round progress: "round 2: median rel err ..."
+    m_round = re.match(r"^round\s+(\d+):", t)
+    if m_round:
+        rno = int(m_round.group(1))
+        frac = min(1.0, (rno + 1) / 7.0)
+        jobs.update_progress(
+            job,
+            stage="calibrate",
+            stage_label=f"正在校准书写不规整度参数（第 {rno}/6 轮）...",
+            progress=base_progress + span * frac,
+        )
+        return
+
+    # __pregen__ progress: "pregen progress: 500/3500 (cached 500)"
+    m_pre = re.match(r"^pregen progress:\s*(\d+)\s*/\s*(\d+)", t)
+    if m_pre:
+        done_c, tot_c = int(m_pre.group(1)), max(1, int(m_pre.group(2)))
+        frac = min(1.0, done_c / tot_c)
+        jobs.update_progress(
+            job,
+            stage="pregen",
+            stage_label=f"正在预生成常用汉字库：{done_c}/{tot_c}（可用于 Mac 离线渲染）",
+            progress=base_progress + span * frac,
         )
 
 
@@ -571,6 +657,8 @@ def _run_step_subprocess(
     stage: str,
     stage_label: str,
     base_progress: float,
+    end_progress: float | None = None,
+    total_finetune_steps: int = 1500,
 ) -> None:
     jobs.update_progress(job, stage=stage, stage_label=stage_label, progress=base_progress, step=step, total_steps=total_steps)
     env = dict(os.environ)
@@ -578,7 +666,21 @@ def _run_step_subprocess(
     env["HOLOGRAPH_VENDOR_DIR"] = str(config.vendor_dir)
     env["FN_SDT"] = str(config.sdt_dir)
     env["HOLOGRAPH_SDT_DATA"] = str(config.sdt_data_dir)
+    texbin = discover_texbin(config)
+    if texbin:
+        env["FN_TEXBIN"] = texbin
+    pandoc = discover_pandoc(config)
+    if pandoc:
+        env["FN_PANDOC"] = pandoc
+    # Propagate vendor + ml-ext/site-packages via PYTHONPATH so any child process inherits cleanly
+    extra_py = [str(config.vendor_dir)]
+    if config.ml_site_packages.is_dir():
+        extra_py.append(str(config.ml_site_packages))
+    if env.get("PYTHONPATH"):
+        extra_py.append(env["PYTHONPATH"])
+    env["PYTHONPATH"] = os.pathsep.join(extra_py)
     env["PYTHONUTF8"] = "1"
+    env["PYTHONUNBUFFERED"] = "1"
     env["PYTHONIOENCODING"] = "utf-8"
 
     # Bootstrap worker applies runtime_shim cleanly before executing upstream module
@@ -598,9 +700,19 @@ def _run_step_subprocess(
         **no_window_kwargs(),
     )
     jobs.register_process(job, proc)
+    end_p = end_progress if end_progress is not None else min(0.98, base_progress + 0.35)
     assert proc.stdout is not None
     for line in proc.stdout:
         jobs.append_log(job, line)
+        _update_progress_from_training_log(
+            jobs,
+            job,
+            line,
+            stage=stage,
+            base_progress=base_progress,
+            end_progress=end_p,
+            total_finetune_steps=total_finetune_steps,
+        )
     rc = proc.wait()
     jobs.register_process(rec := job, None)
     if rec.cancel_event.is_set():
@@ -609,7 +721,7 @@ def _run_step_subprocess(
         raise ApiError(
             "PROFILE_BUILD_FAILED",
             f"建档步骤“{stage_label}”失败（退出码 {rc}）。",
-            hint="请检查显存占用、PDF 笔迹内容或收集单拍照清晰度。",
+            hint="请检查显存占用、PDF 笔迹内容或收集单拍照清晰度，并查看上方实时日志定位具体错误。",
         )
 
 
@@ -624,6 +736,7 @@ def start_profile_build_job(
     sheet_kind: str | None = None,
     base_profile: str | None = None,
     min_own: int = 3,
+    steps: int | None = None,
     force: bool = False,
 ) -> JobRecord:
     """Validate inputs + CUDA/ML preflight and launch async personal hand profile build job."""
@@ -666,7 +779,7 @@ def start_profile_build_job(
 
     _preflight_gpu_profiling(config)
 
-    total_steps = 2
+    total_steps = 2 if src_norm in ("pdfs", "merge_sheet") else 3
     job = jobs.create("profile_build", total_steps=total_steps, stage_label="准备建档任务...")
 
     def _work(rec: JobRecord) -> None:
@@ -674,7 +787,6 @@ def start_profile_build_job(
             shutil.rmtree(prof_dir)
 
         if src_norm == "pdfs":
-            # Stage multiple PDFs into a temp folder if not already a single directory
             if len(resolved_inputs) == 1 and resolved_inputs[0].is_dir():
                 pdf_dir = resolved_inputs[0]
             else:
@@ -687,17 +799,23 @@ def start_profile_build_job(
                             shutil.copy2(sub, pdf_dir / sub.name)
                     else:
                         shutil.copy2(p, pdf_dir / p.name)
-            procs = str(min(16, os.cpu_count() or 4))
+            procs = "1" if os.name == "nt" else str(min(8, os.cpu_count() or 4))
+            ft_steps = int(steps) if (steps is not None and int(steps) > 0) else 2000
+            prep_args = ["p3.auto", "prepare", "--pdfs", str(pdf_dir), "--name", clean_name, "--mode", mode, "--procs", procs]
+            if steps is not None and int(steps) > 0:
+                prep_args += ["--steps", str(ft_steps)]
             _run_step_subprocess(
                 config,
                 jobs,
                 rec,
-                ["p3.auto", "prepare", "--pdfs", str(pdf_dir), "--name", clean_name, "--mode", mode, "--procs", procs],
+                prep_args,
                 step=1,
                 total_steps=2,
                 stage="prepare",
                 stage_label="从作业 PDF 提取笔迹、筛选字形与训练",
-                base_progress=0.10,
+                base_progress=0.08,
+                end_progress=0.80,
+                total_finetune_steps=ft_steps,
             )
             _run_step_subprocess(
                 config,
@@ -709,6 +827,7 @@ def start_profile_build_job(
                 stage="calibrate",
                 stage_label="校准行距、倾斜与不规整度参数",
                 base_progress=0.80,
+                end_progress=0.98,
             )
         else:
             if src_norm == "sheet_json":
@@ -728,14 +847,18 @@ def start_profile_build_job(
                 rec,
                 read_args,
                 step=1,
-                total_steps=2,
+                total_steps=total_steps,
                 stage="read_sheet",
                 stage_label="读取收集单笔迹与框线定位",
-                base_progress=0.10,
+                base_progress=0.08,
+                end_progress=0.25,
             )
 
             export_dir = str(config.data_root / "data" / "p11" / "export" / clean_name)
-            build_args = ["p11.build", "--export", export_dir, "--name", clean_name, "--mode", mode]
+            ft_steps = int(steps) if (steps is not None and int(steps) > 0) else 1500
+            build_args = ["p11.build", "--export", export_dir, "--name", clean_name, "--mode", mode, "--no-calib"]
+            if steps is not None and int(steps) > 0:
+                build_args += ["--steps", str(ft_steps)]
             if src_norm == "merge_sheet" and base_profile:
                 build_args += ["--base", base_profile, "--min-own", str(min_own)]
             _run_step_subprocess(
@@ -744,11 +867,39 @@ def start_profile_build_job(
                 rec,
                 build_args,
                 step=2,
-                total_steps=2,
+                total_steps=total_steps,
                 stage="build_profile",
-                stage_label="生成字迹库并校准风格参数",
-                base_progress=0.45,
+                stage_label="生成字迹库并训练个人风格参数" if mode == "quality" else "生成个人字迹基础库（快速模式）",
+                base_progress=0.25,
+                end_progress=0.78 if total_steps == 3 else 0.98,
+                total_finetune_steps=ft_steps,
             )
+
+            # Run p3.calibrate as a dedicated shimmed worker step when natural lines were captured
+            if src_norm != "merge_sheet":
+                targets_p = prof_dir / "targets.json"
+                has_rows = False
+                if targets_p.is_file():
+                    try:
+                        t_obj = json.loads(targets_p.read_text(encoding="utf-8"))
+                        has_rows = int((t_obj.get("rows") or {}).get("n_rows", 0)) > 0
+                    except Exception:
+                        has_rows = False
+                if has_rows:
+                    _run_step_subprocess(
+                        config,
+                        jobs,
+                        rec,
+                        ["p3.calibrate", "--name", clean_name],
+                        step=3,
+                        total_steps=3,
+                        stage="calibrate",
+                        stage_label="校准行距、倾斜与不规整度参数",
+                        base_progress=0.78,
+                        end_progress=0.98,
+                    )
+                else:
+                    jobs.append_log(rec, "[3/3] 收集单未检测到自然书写行，跳过行距校准。")
 
         prof_info = inspect_profile(config, clean_name)
         jobs.mark_succeeded(rec, {"profile": prof_info})
@@ -771,7 +922,7 @@ def start_profile_pregen_job(
         raise ApiError("HAND_NOT_FOUND", f"找不到字迹档案 “{clean_name}”。", status_code=404)
     _preflight_gpu_profiling(config)
 
-    count = max(50, min(int(count), 6000))
+    count = max(10, min(int(count), 6000))
     variants = max(2, min(int(variants), 16))
     job = jobs.create("profile_pregen", total_steps=max(1, (count + 499) // 500), stage_label="准备预生成常用汉字库...")
 
@@ -786,6 +937,7 @@ def start_profile_pregen_job(
             stage="pregen",
             stage_label=f"正在 GPU 上预生成 {count} 个常用汉字（用于跨平台离线渲染）...",
             base_progress=0.05,
+            end_progress=0.98,
         )
         jobs.mark_succeeded(rec, {"profile": inspect_profile(config, clean_name), "requestedCount": count})
 

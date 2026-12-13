@@ -500,8 +500,8 @@ Standard error codes: `INVALID_REQUEST`, `UNAUTHORIZED`, `HAND_NOT_FOUND`, `PAPE
 ### 5.3 Endpoint Specifications
 
 #### 1. Health & Runtime Diagnostics
-- **`GET /api/v1/health`**  
-  Returns live sidecar, TeX, Pandoc, GPU, preset data pack, and ML extension pack readiness:
+- **`GET /api/v1/health[?fresh=1]`**  
+  Runs TeX (`xelatex` + single-call `kpsewhich`), Pandoc, and isolated GPU/PyTorch probes in parallel with a 20s TTL cache (`?fresh=1` forces an immediate re-probe; paths automatically strip Windows `\\?\` UNC prefixes). Returns granular `mlPack` readiness (`gpuAvailable`, `gpuName`, `vramMb`, `torchInstalled`, `torchVersion`, `cudaAvailable`, `torchCudaReady`, `recognisersReady`, `modelsInstalled`, `sdtCodeReady`, `sdtWeightsReady`, `sdtContentReady`, `missingPackages`, `missingCheckpoints`, `ready`, `reason`):
   ```json
   {
     "status": "ok",
@@ -691,9 +691,11 @@ Standard error codes: `INVALID_REQUEST`, `UNAUTHORIZED`, `HAND_NOT_FOUND`, `PAPE
     "baseProfile": null,
     "minOwn": 3,
     "mode": "fast",
+    "steps": null,
     "force": false
   }
   ```
+  Streams real-time upstream stage markers (`[extract]`…`[measure]`), SDT fine-tuning step/loss lines, and calibration rounds over SSE, and runs `p3.calibrate` inside a dedicated shimmed `worker_profile` step.  
   *(Also supports `multipart/form-data` upload alternative `POST /api/v1/uploads` returning temporary staged file paths for browser-mode testing without Tauri native file paths.)*
 - **`POST /api/v1/profiles/{name}/pregen`**  
   Starts async GPU job to pre-generate `count` (default `3500`) common Chinese characters (`p10.library.common`) into `data/p3/{name}/gen.pkl` so the profile renders completely offline on macOS / CPU-only machines.
@@ -709,9 +711,16 @@ Standard error codes: `INVALID_REQUEST`, `UNAUTHORIZED`, `HAND_NOT_FOUND`, `PAPE
 
 #### 5. Asset Pack Management & Settings
 - **`POST /api/v1/assets/preset-pack`**  
-  Body: `{"action": "download | import_file", "url": null, "filePath": null}` → starts async job downloading/verifying `holograph-data-v1.tar.gz` (211.4 MB, SHA-256 checked) into `<dataRoot>/data/`, streaming MB/s progress over SSE.
+  Body: `{"action": "download | import_file", "mirror": "auto | cn | official", "url": null, "filePath": null}` → starts async job downloading (with 8× parallel Range acceleration, auto-resume, and China GitHub proxy fallback) & verifying `holograph-data-v1.tar.gz` (211.4 MB, SHA-256 checked) into `<dataRoot>/data/`, streaming MB/s progress over SSE.
 - **`POST /api/v1/assets/ml-pack`**  
-  Body: `{"action": "status | download_models | configure_sdt | install_torch_cuda", "modelsUrl": null, "modelsFilePath": null, "sdtDir": null, "sdtDataDir": null, "cudaIndexUrl": "https://download.pytorch.org/whl/cu124"}` → manages optional GPU profiling pack.
+  Body: `{"action": "install_all | status | install_torch_cuda | download_models | fetch_sdt_code | download_sdt_weights | configure_sdt", "mirror": "auto | cn | official", "modelsUrl": null, "modelsFilePath": null, "sdtDir": null, "sdtDataDir": null, "sdtZhCkpt": null, "sdtEnCkpt": null, "cudaIndexUrl": null, "pipMirror": null, "force": false}` →
+  - `install_all` (recommended one-click flow):
+    1. Purges any stale CPU-only `torch` / duplicate `numpy`/`PIL` from `<mlExtDir>/site-packages`, downloads exact matched CUDA `torch` + `torchvision` wheels directly (e.g. `2.9.1+cu128` + `0.24.1+cu128` or `2.6.0+cu124` + `0.21.0+cu124`, preventing PyPI CPU-only hijack) via 8× parallel Range streams from Aliyun/official mirrors, installs with `--no-deps --no-index`, installs lightweight pure-Python ML deps (`easydict`, `einops`, `pyyaml`, `lmdb`, `pillow-heif`, `sympy`, `jinja2`, etc.), and verifies `torch.cuda.is_available()` in an isolated subprocess.
+    2. Downloads & SHA-256 verifies `holograph-models-v1.tar.gz` (`runs/b2/{recog.pt,recog_eval.pt}`, `data/p3/casia_char_freq.json`).
+    3. Downloads `dailenson/SDT` (`refs/heads/master.zip`) into `<mlExtDir>/sdt/`.
+    4. Downloads `checkpoint-iter199999.pth` & `checkpoint-iter91999.pth` (261 MB each) and uses HTTP `Range` remote ZIP reading to extract ONLY `Chinese_content.pkl` (1.19 MB) and `English_content.pkl` (22.5 KB) directly from the multi-GB CASIA archives into `<dataRoot>/data/sdt/CASIA_{CHINESE,ENGLISH}/`.
+- **`POST /api/v1/assets/tinytex`**  
+  Body: `{"mirror": "auto | cn | official", "url": null}` → backend fallback installer for minimal TinyTeX (`XeLaTeX` + core math/TikZ/CJK packages & STIX2/Fandol fonts) into `<dataRoot>/runtime/tinytex`.
 - **`GET /api/v1/settings/paths`** & **`PUT /api/v1/settings/paths`**  
   Reads/updates `{"dataRoot", "modelsDir", "cacheDir", "outputDir", "texBinDir", "pandocBin", "texturesDir"}` and reports disk usage per directory (`diskUsageBytes`, `freeBytes`).
 - **`POST /api/v1/cache/clear`**  
@@ -738,3 +747,21 @@ Standard error codes: `INVALID_REQUEST`, `UNAUTHORIZED`, `HAND_NOT_FOUND`, `PAPE
 - Added **Patch 9** in `runtime_shim.py` (`p3.write.Doc.header`) for flexible Page-1 header positioning (`left` / `center` / `right` / free 2D `custom` `(x, y)` normalized center with safe-margin clamping, two-column `p.y_top` clearance, and form-field preservation on `answer_sheet`/`lab_report` when `align == "right"`), returning exact `headerBox`, `headerPos`, `headerAnchors`, and `headerUsedFormFields` in render results.
 - Upgraded `POST /api/v1/render/{jobId}/export` for Word-style "Save As" (`targetPath` / `fileName` / `destDir` / `targetDir`, single-file exact save, multi-page `<stem>_1.<ext>` numbering, `all` bundle save, genuine PNG/JPEG conversion/guard, returning `files`, `primaryPath`, `savedDir`, `count`).
 - Expanded automated `pytest` suite (`backend/tests/`) to **24/24 passed** (`29.72s`), including end-to-end real TinyTeX pixel-verified Page-1 header movement across `left`/`center`/`right`/`custom` (`pdf`/`ipad`/`photo`) and all Save As export modes.
+
+### Personal Handwriting ML Extension Pack & Real GPU Training E2E (`2026-12-12`)
+- **Root-Cause Fixes (ML Pack Hang / CPU PyTorch Hijack / Cold Health Latency)**:
+  - Fixed Windows `\\?\` / `\\?\UNC\` extended-length path prefix handling via `clean_win_path()` in `config.py` and `runtime_shim.py` (auto-healing existing `studio-config.json` on load).
+  - Accelerated `/api/v1/health` via parallel `ThreadPoolExecutor` probes, single-invocation `kpsewhich` (fonts + 14 packages in ~156 ms), isolated subprocess PyTorch probe (`_probe_torch_isolated`, zero CUDA DLL bloat in FastAPI), and 20s TTL cache (**15 ms warm**; ~230 ms cold without torch / ~4.5s cold with 2.9 GB CUDA torch).
+  - Replaced `pip install --extra-index-url` (which allowed PyPI CPU-only `torch 2.15.0+cpu` to override CUDA wheels and silently buffered multi-GB downloads) with direct matched CUDA wheel resolution (`_resolve_cuda_wheel_urls`), 8× parallel HTTP `Range` downloading (`4.0–4.4 MB/s`), stale package purging (`_purge_stale_ml_packages`, preventing `numpy`/`PIL` shadowing while keeping `pillow_heif`), unified 4-stage `action="install_all"` (`torch_cuda` -> `recognisers` -> `sdt_code` [`dailenson/SDT` `master.zip`] -> `sdt_weights` + HTTP `Range` single-member remote ZIP extraction of `Chinese_content.pkl` [1.19 MB out of 6.08 GB] & `English_content.pkl` [22.5 KB out of 58.5 MB]), and `POST /api/v1/assets/tinytex` backend fallback.
+- **Runtime Shims Added Without Modifying `vendor/holograph/`**:
+  - **Patch 10** (`p3.homework.extract`): Windows-safe sequential PDF extraction with closed `fitz.open` handles (avoids Windows `multiprocessing.Pool` spawn fork-bomb).
+  - **Patch 11** (`p11.build.subprocess.run`): quiet `CREATE_NO_WINDOW` + `stdin=DEVNULL`; `profiles.py` passes `--no-calib` and runs `p3.calibrate` as Step 3/3 inside `worker_profile.py`.
+  - **Patch 12** (`p11.paper` & `p11.read.read_pdf` + `worker_profile.py` `importlib.import_module().main()`): resolves official blank collection sheet PDFs from `vendor/holograph/glyphsheet/p11/` regardless of `cwd` (`HolographData`) while preserving all runtime shims.
+  - **Patch 13** (`apply_ml_worker_shims` + lazy `Profile.ensure` hook): isolates `TORCH_HOME` inside `cacheDir/torch`, forces `torchvision.models.resnet18(weights=None)` inside `p2.generate.load_sdt` (100% offline SDT loading — eliminates wasted 44.7 MB ImageNet download immediately overwritten by `_reset_parameters()` + `load_state_dict(ckpt)`), and patches vanilla `dailenson/SDT` `SDT_Generator.inference(self, style_imgs, char_img, max_len, temp=0.0)` with SketchRNN/Graves MDN temperature sampling required by upstream `holograph`.
+- **Real Bundled Runtime Verification (`e:\Holograph\runtime\python\python.exe`, NVIDIA GeForce RTX 4060 Ti 8 GB)**:
+  - **ML Pack Install**: All 4 stages succeeded into `E:\Holograph\HolographData\ml-ext` + `HolographData` (`torch 2.9.1+cu128`, `torchvision 0.24.1+cu128`, 13 lightweight ML deps including `six`, `runs/b2/recog*.pt`, `dailenson/SDT`, Chinese/English SDT checkpoints, `Chinese_content.pkl` [6,763 glyphs], `English_content.pkl` [62 glyphs]); zero ABI clash with bundled `numpy 2.5.5`, `cv2 5.1.0`, `pymupdf 1.28.2`; `inspect_assets()` & `/api/v1/health` report `mlPack.ready == true`.
+  - **Real Personal Handwriting Training E2E** (over live `uvicorn` HTTP sidecar):
+    1. **FAST mode** (`POST /api/v1/profiles/build`, filled `short_zh` PDF -> `p11.read pdf` [364/364 strokes, 56/56 items] -> `p11.build --mode fast` [287/372 EN variants kept] -> `p3.calibrate` [935/1368 ZH variants kept, 6 calibration rounds]) -> listed in `GET /api/v1/profiles` -> real Chinese + LaTeX render verified (`PDF 40.5 KB`, `PNG 2480×3507`, `27,413` dark ink px).
+    2. **QUALITY mode** (`mode="quality"`, `steps=150` real CUDA SDT fine-tuning on RTX 4060 Ti): test pen loss converged `0.706 -> -1.117` without OOM; saved `sdt_ft.pt` (`273.6 MB`, `hasFinetunedModel: true`); recogniser pass rate `964/1368` + real Chinese + LaTeX render verified (`PDF 36.9 KB`).
+    3. **GPU Pregen & Portable Bundle**: `POST /api/v1/profiles/{name}/pregen` (`25` chars, `4` variants) finished in `7.5s` (`25/32` variants kept); `.holograph-hand` export (`0.96 MB`) + import round-trip succeeded; temp `_e2e_*` profiles cleaned up while keeping `ml-ext`, recognisers, and SDT checkpoints intact.
+- **Automated Regression Suite**: Expanded `backend/tests/` to **33/33 passed**.

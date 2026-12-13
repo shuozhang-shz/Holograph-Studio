@@ -182,8 +182,34 @@ export interface RuntimeComponentStatus {
   detailEn: string;
 }
 
+export type SidecarLifecycleState = 'starting' | 'running' | 'stopped' | 'error' | 'offline_browser';
+
+export interface SidecarDiagnostics {
+  status: string;
+  port?: number | null;
+  error?: string | null;
+  lastStderr: string[];
+  pythonPath?: string | null;
+  texBin?: string | null;
+  resourceDir?: string | null;
+  dataRoot?: string | null;
+  pythonPresent: boolean;
+  tinytexPresent: boolean;
+}
+
+export interface RuntimeInstallProgressEvent {
+  component: 'python' | 'tinytex';
+  stage: string;
+  percent: number;
+  message: string;
+  done: boolean;
+  error?: string | null;
+}
+
+export type MirrorPreset = 'cn' | 'official' | 'custom';
+
 export interface RuntimeHealth {
-  connection: 'live' | 'offline';
+  connection: 'live' | 'starting' | 'offline';
   endpoint: string;
   platform: 'windows' | 'macos' | 'linux';
   gpu: {
@@ -203,9 +229,18 @@ export interface RuntimeHealth {
     sha256Verified: boolean;
   };
   mlPack: RuntimeComponentStatus & {
+    torchInstalled: boolean;
+    torchVersion?: string;
     torchCudaReady: boolean;
+    sdtCodeReady?: boolean;
     sdtWeightsReady: boolean;
+    sdtContentReady?: boolean;
     recognisersReady: boolean;
+    modelsInstalled: boolean;
+    ready: boolean;
+    missingPackages: string[];
+    missingCheckpoints: string[];
+    reason?: string;
   };
 }
 

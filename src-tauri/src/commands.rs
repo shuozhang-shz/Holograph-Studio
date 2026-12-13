@@ -1,5 +1,10 @@
 use crate::bootstrap::{
-    resolve_runtime_paths, save_config, validate_new_data_root, BootstrapConfig, BootstrapSnapshot,
+    normalize_host_path, resolve_runtime_paths, save_config, validate_new_data_root,
+    BootstrapConfig, BootstrapSnapshot,
+};
+use crate::runtime_installer::{
+    build_diagnostics, install_python_runtime_blocking, install_tinytex_runtime_blocking,
+    RuntimeInstallResult, RuntimeInstallerLocks, SidecarDiagnostics,
 };
 use crate::sidecar::{SidecarInfo, SidecarManager};
 use serde::{Deserialize, Serialize};
@@ -13,6 +18,7 @@ pub struct AppState {
     pub sidecar: SidecarManager,
     pub bootstrap_config: Mutex<BootstrapConfig>,
     pub bootstrap_file: PathBuf,
+    pub installer_locks: RuntimeInstallerLocks,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -35,12 +41,15 @@ pub struct PlatformInfo {
 }
 
 fn resource_dir_opt(app: &AppHandle) -> Option<PathBuf> {
-    app.path().resource_dir().ok()
+    app.path()
+        .resource_dir()
+        .ok()
+        .map(|p| normalize_host_path(&p))
 }
 
 fn file_path_to_string(fp: FilePath) -> String {
     match fp {
-        FilePath::Path(p) => p.to_string_lossy().to_string(),
+        FilePath::Path(p) => normalize_host_path(&p).to_string_lossy().to_string(),
         FilePath::Url(u) => u.to_string(),
     }
 }
@@ -48,6 +57,20 @@ fn file_path_to_string(fp: FilePath) -> String {
 #[tauri::command]
 pub fn get_sidecar_info(state: State<'_, AppState>) -> SidecarInfo {
     state.sidecar.info()
+}
+
+#[tauri::command]
+pub fn get_sidecar_diagnostics(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<SidecarDiagnostics, String> {
+    let cfg = state
+        .bootstrap_config
+        .lock()
+        .map_err(|_| "Config lock poisoned".to_string())?
+        .clone();
+    let res_dir = resource_dir_opt(&app);
+    Ok(build_diagnostics(&state.sidecar, &cfg, res_dir.as_deref()))
 }
 
 #[tauri::command]
@@ -66,6 +89,58 @@ pub async fn restart_sidecar(
     tauri::async_runtime::spawn_blocking(move || mgr.restart(&app, &cfg, &runtime))
         .await
         .map_err(|e| format!("Restart task join error: {e}"))?
+}
+
+#[tauri::command]
+pub async fn install_python_runtime(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    mirror: Option<String>,
+    pip_index_url: Option<String>,
+) -> Result<RuntimeInstallResult, String> {
+    let _guard = state.installer_locks.acquire_python()?;
+    let cfg = state
+        .bootstrap_config
+        .lock()
+        .map_err(|_| "Config lock poisoned".to_string())?
+        .clone();
+    let res_dir = resource_dir_opt(&app);
+    let mgr = state.sidecar.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _hold = _guard;
+        install_python_runtime_blocking(
+            &app,
+            &mgr,
+            &cfg,
+            res_dir.as_deref(),
+            mirror.as_deref(),
+            pip_index_url.as_deref(),
+        )
+    })
+    .await
+    .map_err(|e| format!("Python installer task join error: {e}"))?
+}
+
+#[tauri::command]
+pub async fn install_tinytex_runtime(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    mirror: Option<String>,
+) -> Result<RuntimeInstallResult, String> {
+    let _guard = state.installer_locks.acquire_tinytex()?;
+    let cfg = state
+        .bootstrap_config
+        .lock()
+        .map_err(|_| "Config lock poisoned".to_string())?
+        .clone();
+    let res_dir = resource_dir_opt(&app);
+    let mgr = state.sidecar.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _hold = _guard;
+        install_tinytex_runtime_blocking(&app, &mgr, &cfg, res_dir.as_deref(), mirror.as_deref())
+    })
+    .await
+    .map_err(|e| format!("TinyTeX installer task join error: {e}"))?
 }
 
 #[tauri::command]
@@ -98,7 +173,7 @@ pub async fn set_data_root(
     let raw_root = data_root
         .or(new_root)
         .ok_or_else(|| "Missing required parameter: dataRoot".to_string())?;
-    let target = PathBuf::from(raw_root.trim());
+    let target = normalize_host_path(Path::new(raw_root.trim()));
     let updated_cfg = {
         let mut guard = state
             .bootstrap_config
@@ -145,7 +220,7 @@ pub async fn pick_directory(
             builder = builder.set_title(t);
         }
         if let Some(dp) = default_path {
-            let p = PathBuf::from(dp);
+            let p = normalize_host_path(Path::new(&dp));
             if p.exists() {
                 builder = builder.set_directory(p);
             }
@@ -170,7 +245,7 @@ pub async fn pick_files(
             builder = builder.set_title(t);
         }
         if let Some(dp) = default_path {
-            let p = PathBuf::from(dp);
+            let p = normalize_host_path(Path::new(&dp));
             if p.exists() {
                 builder = builder.set_directory(p);
             }
@@ -203,7 +278,7 @@ fn resolve_existing_dir(primary: Option<&str>, fallback: Option<&str>) -> Option
         if trimmed.is_empty() {
             continue;
         }
-        let mut cur = PathBuf::from(trimmed);
+        let mut cur = normalize_host_path(Path::new(trimmed));
         if cur.is_file() {
             if let Some(parent) = cur.parent() {
                 if parent.is_dir() {
@@ -309,7 +384,7 @@ pub fn open_path_in_os(
     if trimmed.is_empty() {
         return Err("Path cannot be empty.".to_string());
     }
-    let target = PathBuf::from(trimmed);
+    let target = normalize_host_path(Path::new(trimmed));
     if target.is_dir() {
         return app
             .opener()
@@ -417,23 +492,19 @@ mod tests {
         let file = tmp.join("sample.pdf");
         fs::write(&file, b"%PDF-1.4").unwrap();
 
-        // Existing directory
         assert_eq!(
             resolve_existing_dir(Some(&tmp.to_string_lossy()), None),
             Some(tmp.clone())
         );
-        // Existing file -> parent directory
         assert_eq!(
             resolve_existing_dir(Some(&file.to_string_lossy()), None),
             Some(tmp.clone())
         );
-        // Non-existent nested path -> nearest existing ancestor
         let nested = tmp.join("does_not_exist").join("deep");
         assert_eq!(
             resolve_existing_dir(Some(&nested.to_string_lossy()), None),
             Some(tmp.clone())
         );
-        // Fallback used when primary is None
         assert_eq!(
             resolve_existing_dir(None, Some(&tmp.to_string_lossy())),
             Some(tmp.clone())

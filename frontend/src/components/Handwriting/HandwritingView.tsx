@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
 import {
+  AlertCircle,
   CheckCircle2,
   Cpu,
   Download,
@@ -15,12 +16,13 @@ import {
   Printer,
   ShieldCheck,
   Sparkles,
+  Square,
   Tablet,
   Trash2,
   Upload,
 } from 'lucide-react';
 import { SHEET_OPTIONS } from '../../data/catalog';
-import { holographApi } from '../../services/holographApi';
+import { holographApi, SidecarApiError } from '../../services/holographApi';
 import { isTauriRuntime, tauriBridge } from '../../services/tauriBridge';
 import { useStudio } from '../../state/StudioContext';
 import type { ProfileBuildJob, ProfileBuildMode, SheetKind } from '../../types/holograph';
@@ -38,12 +40,17 @@ export const HandwritingView: React.FC = () => {
     deletePersonalProfile,
     updateOptions,
     setView,
+    openSettingsFocus,
+    triggerRender,
     refreshHealth,
     showToast,
   } = useStudio();
 
   const isZh = settings.language === 'zh-CN';
   const gpuReady = Boolean(health?.gpu.available);
+  const torchCudaReady = Boolean(health?.mlPack.torchCudaReady);
+  const modelsReady = Boolean(health?.mlPack.sdtWeightsReady && health?.mlPack.recognisersReady);
+  const allPrereqsReady = gpuReady && torchCudaReady && modelsReady;
 
   const [flow, setFlow] = useState<CaptureFlow>('pdfs');
   const [sheetKind, setSheetKind] = useState<SheetKind>('short_zh');
@@ -56,6 +63,10 @@ export const HandwritingView: React.FC = () => {
   const [renameDraft, setRenameDraft] = useState('');
   const [pregenTarget, setPregenTarget] = useState<string | null>(null);
   const [pregenPct, setPregenPct] = useState(0);
+  const [lastBuiltProfileKey, setLastBuiltProfileKey] = useState<string | null>(null);
+
+  const buildAbortRef = useRef<AbortController | null>(null);
+  const activeBuildJobIdRef = useRef<string | null>(null);
 
   const [job, setJob] = useState<ProfileBuildJob>({
     id: '',
@@ -195,6 +206,20 @@ export const HandwritingView: React.FC = () => {
     e.target.value = '';
   };
 
+  const handleCancelBuild = async () => {
+    const jid = activeBuildJobIdRef.current;
+    buildAbortRef.current?.abort();
+    if (jid) {
+      await holographApi.cancelJob(jid);
+    }
+    setJob((prev) => ({
+      ...prev,
+      status: 'failed',
+      error: isZh ? '已手动取消训练任务' : 'Training job cancelled by user',
+      logs: [...prev.logs, '[cancelled] Training cancelled by user.'],
+    }));
+  };
+
   const handleStartBuild = async () => {
     const cleanName = profileName.trim();
     if (!cleanName || cleanName.includes('/') || cleanName.includes('\\') || cleanName.startsWith('preset_')) {
@@ -205,6 +230,12 @@ export const HandwritingView: React.FC = () => {
       );
       return;
     }
+
+    const controller = new AbortController();
+    buildAbortRef.current = controller;
+    activeBuildJobIdRef.current = null;
+    setLastBuiltProfileKey(null);
+
     setJob({
       id: `build-${Date.now()}`,
       profileName: cleanName,
@@ -212,7 +243,7 @@ export const HandwritingView: React.FC = () => {
       mode: buildMode,
       status: 'running',
       stageIndex: 0,
-      progress: 8,
+      progress: 6,
       logs: [`[init] Preparing workspace for "${cleanName}" (${buildMode} mode)…`],
     });
 
@@ -234,18 +265,23 @@ export const HandwritingView: React.FC = () => {
           force: true,
         },
         {
-          onJobStart: (jid) => setJob((prev) => ({ ...prev, id: jid })),
+          signal: controller.signal,
+          onJobStart: (jid) => {
+            activeBuildJobIdRef.current = jid;
+            setJob((prev) => ({ ...prev, id: jid }));
+          },
           onProgress: (stageIndex, progress, logLine) => {
             setJob((prev) => ({
               ...prev,
               stageIndex: progress >= 0 ? stageIndex : prev.stageIndex,
               progress: progress >= 0 ? progress : prev.progress,
-              logs: [...prev.logs.slice(-120), logLine],
+              logs: [...prev.logs.slice(-180), logLine],
             }));
           },
         },
       );
       addPersonalProfile(built);
+      setLastBuiltProfileKey(built.handKey);
       setJob((prev) => ({
         ...prev,
         status: 'completed',
@@ -255,13 +291,27 @@ export const HandwritingView: React.FC = () => {
       showToast(isZh ? `个人字迹 “${built.name}” 构建完成` : `Profile "${built.name}" built`);
       await refreshHealth();
     } catch (err) {
+      if (err instanceof SidecarApiError && err.code === 'JOB_CANCELLED') {
+        return;
+      }
+      const msg = err instanceof SidecarApiError && err.hint ? `${err.message} (${err.hint})` : err instanceof Error ? err.message : String(err);
       setJob((prev) => ({
         ...prev,
         status: 'failed',
-        error: String(err),
-        logs: [...prev.logs, `[error] ${err instanceof Error ? err.message : String(err)}`],
+        error: msg,
+        logs: [...prev.logs, `[error] ${msg}`],
       }));
+      showToast(msg);
+    } finally {
+      buildAbortRef.current = null;
+      activeBuildJobIdRef.current = null;
     }
+  };
+
+  const handleTestBuiltInStudio = (handKey: string) => {
+    updateOptions({ hand: handKey });
+    setView('studio');
+    void triggerRender({ hand: handKey });
   };
 
   const acceptForFlow =
@@ -322,6 +372,61 @@ export const HandwritingView: React.FC = () => {
               {gpuReady ? t.handwriting.gpuReadyDesc : t.handwriting.gpuUnavailableDesc}
             </p>
           </div>
+        </div>
+
+        {/* Training Prerequisite Readiness Checklist */}
+        <div className="prereq-bar">
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)' }}>
+              {t.handwriting.prereqTitle}
+            </div>
+            <div className="prereq-items">
+              <span className="prereq-chip">
+                {gpuReady ? (
+                  <CheckCircle2 size={13} style={{ color: 'var(--success)' }} />
+                ) : (
+                  <AlertCircle size={13} style={{ color: 'var(--warning)' }} />
+                )}
+                <span>{t.handwriting.prereqGpu}</span>
+                <strong style={{ color: gpuReady ? 'var(--success)' : 'var(--warning)' }}>
+                  {gpuReady ? t.handwriting.prereqReady : t.handwriting.prereqMissing}
+                </strong>
+              </span>
+              <span className="prereq-chip">
+                {torchCudaReady ? (
+                  <CheckCircle2 size={13} style={{ color: 'var(--success)' }} />
+                ) : (
+                  <AlertCircle size={13} style={{ color: 'var(--warning)' }} />
+                )}
+                <span>{t.handwriting.prereqTorch}</span>
+                <strong style={{ color: torchCudaReady ? 'var(--success)' : 'var(--warning)' }}>
+                  {torchCudaReady ? t.handwriting.prereqReady : t.handwriting.prereqMissing}
+                </strong>
+              </span>
+              <span className="prereq-chip">
+                {modelsReady ? (
+                  <CheckCircle2 size={13} style={{ color: 'var(--success)' }} />
+                ) : (
+                  <AlertCircle size={13} style={{ color: 'var(--warning)' }} />
+                )}
+                <span>{t.handwriting.prereqModels}</span>
+                <strong style={{ color: modelsReady ? 'var(--success)' : 'var(--warning)' }}>
+                  {modelsReady ? t.handwriting.prereqReady : t.handwriting.prereqMissing}
+                </strong>
+              </span>
+            </div>
+          </div>
+
+          {!allPrereqsReady && (
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() => openSettingsFocus('ml-pack')}
+            >
+              <Download size={13} />
+              <span>{t.handwriting.goInstallMlPack}</span>
+            </button>
+          )}
         </div>
 
         <div className="handwriting-grid">
@@ -403,11 +508,7 @@ export const HandwritingView: React.FC = () => {
                       <button
                         type="button"
                         className="btn btn-primary btn-sm"
-                        onClick={() => {
-                          updateOptions({ hand: prof.handKey });
-                          setView('studio');
-                          showToast(isZh ? `已切换至个人字迹：${prof.name}` : `Active hand: ${prof.name}`);
-                        }}
+                        onClick={() => handleTestBuiltInStudio(prof.handKey)}
                       >
                         {t.handwriting.useInStudio}
                       </button>
@@ -664,7 +765,7 @@ export const HandwritingView: React.FC = () => {
               </div>
             </div>
 
-            <div style={{ marginTop: 16, display: 'flex', alignItems: 'center', gap: 10 }}>
+            <div style={{ marginTop: 16, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
               <button
                 type="button"
                 className="btn btn-primary"
@@ -678,13 +779,38 @@ export const HandwritingView: React.FC = () => {
                 )}
                 <span>{job.status === 'running' ? t.handwriting.building : t.handwriting.startBuild}</span>
               </button>
-              {job.status === 'completed' && (
-                <span className="badge badge-success">
-                  <CheckCircle2 size={12} />
-                  <span>100%</span>
-                </span>
+
+              {job.status === 'running' && (
+                <button
+                  type="button"
+                  className="btn btn-danger-ghost btn-sm"
+                  onClick={() => void handleCancelBuild()}
+                >
+                  <Square size={11} fill="currentColor" />
+                  <span>{t.handwriting.cancelBuild}</span>
+                </button>
+              )}
+
+              {job.status === 'completed' && lastBuiltProfileKey && (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => handleTestBuiltInStudio(lastBuiltProfileKey)}
+                >
+                  <Sparkles size={13} style={{ color: 'var(--accent)' }} />
+                  <span>{t.handwriting.testInStudioCta}</span>
+                </button>
               )}
             </div>
+
+            {job.error && (
+              <div className="error-callout">
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <AlertCircle size={14} />
+                  <span>{job.error}</span>
+                </div>
+              </div>
+            )}
 
             {job.logs.length > 0 && (
               <div style={{ marginTop: 16 }}>
@@ -695,7 +821,7 @@ export const HandwritingView: React.FC = () => {
                 <div className="render-progress-track" style={{ width: '100%', height: 6 }}>
                   <div className="render-progress-bar" style={{ width: `${job.progress}%` }} />
                 </div>
-                <div className="log-console">
+                <div className="log-console" style={{ maxHeight: 180 }}>
                   {job.logs.map((ln, idx) => (
                     <div key={idx}>{ln}</div>
                   ))}

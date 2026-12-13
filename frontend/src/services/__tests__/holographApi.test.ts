@@ -4,20 +4,25 @@ import { HolographApiClient, SidecarApiError } from '../holographApi';
 import type { TauriBridge } from '../tauriBridge';
 
 function createMockBridge(port = 54321, token = 'test-bearer-token'): TauriBridge {
+  const info = {
+    port,
+    token,
+    baseUrl: `http://127.0.0.1:${port}/api/v1`,
+    apiVersion: 'v1',
+    status: 'running',
+    running: true,
+  };
   return {
     isDesktopRuntime: vi.fn(() => true),
-    getSidecarInfo: vi.fn(async () => ({
-      port,
-      token,
-      baseUrl: `http://127.0.0.1:${port}/api/v1`,
-      apiVersion: 'v1',
-      running: true,
-    })),
+    getSidecarInfo: vi.fn(async () => info),
+    getSidecarRawStatus: vi.fn(async () => ({ status: 'running', info, lastError: null })),
+    getSidecarDiagnostics: vi.fn(async () => null),
     restartSidecar: vi.fn(async () => ({
       port: port + 1,
       token: `${token}-2`,
       baseUrl: `http://127.0.0.1:${port + 1}/api/v1`,
       apiVersion: 'v1',
+      status: 'running',
       running: true,
     })),
     setDataRoot: vi.fn(async (dataRoot: string) => ({ version: 1, dataRoot })),
@@ -30,7 +35,7 @@ describe('HolographApiClient', () => {
       new Response(
         JSON.stringify({
           status: 'ok',
-          sidecarVersion: '0.1.1',
+          sidecarVersion: '0.1.2',
           platform: 'win32',
           python: { version: '3.12.10', executable: 'E:\\Holograph\\backend\\.venv\\Scripts\\python.exe' },
           tex: { available: true, binDir: 'E:\\Holograph\\runtime\\tinytex\\bin\\windows', version: 'XeTeX 3.14' },
@@ -171,16 +176,50 @@ describe('HolographApiClient', () => {
       isDesktopRuntime: vi.fn(() => true),
       getSidecarInfo: vi.fn(async () =>
         ready
-          ? { port: 54999, token: 'ready-tok', baseUrl: 'http://127.0.0.1:54999/api/v1', running: true }
+          ? { port: 54999, token: 'ready-tok', baseUrl: 'http://127.0.0.1:54999/api/v1', status: 'running', running: true }
           : null,
       ),
+      getSidecarRawStatus: vi.fn(async () =>
+        ready
+          ? {
+              status: 'running',
+              info: { port: 54999, token: 'ready-tok', baseUrl: 'http://127.0.0.1:54999/api/v1', status: 'running', running: true },
+              lastError: null,
+            }
+          : { status: 'starting', info: null, lastError: null },
+      ),
+      getSidecarDiagnostics: vi.fn(async () => ({
+        status: 'starting',
+        port: null,
+        error: null,
+        lastStderr: [],
+        pythonPresent: true,
+        tinytexPresent: true,
+      })),
     } as unknown as TauriBridge;
 
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url.includes(':54999')) {
         expect((init?.headers as Record<string, string>)['Authorization']).toBe('Bearer ready-tok');
-        return new Response(JSON.stringify({ status: 'ok', python: { version: '3.12' } }), { status: 200 });
+        return new Response(
+          JSON.stringify({
+            status: 'ok',
+            python: { version: '3.12' },
+            mlPack: {
+              gpuAvailable: true,
+              gpuName: 'RTX 4060 Ti',
+              vramMb: 8188,
+              torchInstalled: true,
+              cudaAvailable: true,
+              modelsInstalled: true,
+              missingPackages: [],
+              missingCheckpoints: [],
+              ready: true,
+            },
+          }),
+          { status: 200 },
+        );
       }
       throw new TypeError('connection refused');
     });
@@ -191,12 +230,50 @@ describe('HolographApiClient', () => {
     });
 
     const first = await client.checkHealth();
-    expect(first.connection).toBe('offline');
+    expect(first.connection).toBe('starting');
+    expect(first.endpoint).toBe('');
 
     ready = true;
     const second = await client.checkHealth();
     expect(second.connection).toBe('live');
     expect(second.endpoint).toBe('http://127.0.0.1:54999/api/v1');
+    expect(second.mlPack.ready).toBe(true);
+    expect(second.mlPack.torchCudaReady).toBe(true);
+    expect(second.mlPack.modelsInstalled).toBe(true);
+  });
+
+  it('throws SIDECAR_OFFLINE error instead of faking success when ML pack install runs while offline', async () => {
+    const fetchMock = vi.fn(async () => {
+      throw new TypeError('Failed to fetch');
+    });
+    const client = new HolographApiClient({
+      fetchImpl: fetchMock as unknown as typeof fetch,
+      bridge: createMockBridge(),
+    });
+
+    await expect(client.manageMlPack({ action: 'install_all', mirrorMode: 'cn' })).rejects.toThrow(SidecarApiError);
+  });
+
+  it('sends { mirror, url } matching backend /api/v1/assets/tinytex contract', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      expect(url).toContain('/api/v1/assets/tinytex');
+      const body = JSON.parse(String(init?.body));
+      expect(body).toEqual({ mirror: 'official', url: 'https://mirror.example/tinytex.exe' });
+      expect('mirrorMode' in body).toBe(false);
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    });
+
+    const client = new HolographApiClient({
+      fetchImpl: fetchMock as unknown as typeof fetch,
+      bridge: createMockBridge(),
+    });
+
+    await client.installTinytexViaSidecar({
+      mirrorMode: 'official',
+      mirror: 'https://mirror.example/tinytex.exe',
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it('refreshes sidecar port and token after setDataRoot before calling PUT /settings/paths', async () => {

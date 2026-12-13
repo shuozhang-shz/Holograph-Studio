@@ -10,6 +10,8 @@ export interface Translations {
     renderAction: string;
     rendering: string;
     statusLive: string;
+    statusStarting: string;
+    statusError: string;
     statusOffline: string;
     toggleSidebar: string;
     toggleInspector: string;
@@ -162,7 +164,16 @@ export interface Translations {
     selectedFiles: string;
     startBuild: string;
     building: string;
+    cancelBuild: string;
     progressHeading: string;
+    prereqTitle: string;
+    prereqGpu: string;
+    prereqTorch: string;
+    prereqModels: string;
+    prereqReady: string;
+    prereqMissing: string;
+    goInstallMlPack: string;
+    testInStudioCta: string;
     privacyNote: string;
   };
   settings: {
@@ -175,6 +186,24 @@ export interface Translations {
     runtimeSubtitle: string;
     recheckHealth: string;
     restartSidecar: string;
+    installAllMissing: string;
+    installingAll: string;
+    startEngineNow: string;
+    installRepairPython: string;
+    installTinytexBtn: string;
+    viewDiagnostics: string;
+    hideDiagnostics: string;
+    sidecarRequiredHint: string;
+    mirrorLabel: string;
+    mirrorCn: string;
+    mirrorOfficial: string;
+    mirrorCustom: string;
+    cancelInstall: string;
+    retryInstall: string;
+    showInstallLogs: string;
+    hideInstallLogs: string;
+    statusStarting: string;
+    statusError: string;
     clearCache: string;
     openInOs: string;
     cardSidecar: string;
@@ -227,6 +256,8 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       renderAction: '生成手写稿',
       rendering: '渲染中…',
       statusLive: '引擎已连接',
+      statusStarting: '正在启动本地引擎…',
+      statusError: '引擎启动异常',
       statusOffline: '离线预览模式',
       toggleSidebar: '切换左侧文档栏',
       toggleInspector: '切换右侧属性面板',
@@ -379,7 +410,16 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       selectedFiles: '已选文件',
       startBuild: '开始构建个人字迹',
       building: '正在构建字迹档案…',
-      progressHeading: '构建进度与日志',
+      cancelBuild: '取消训练',
+      progressHeading: '构建进度与实时日志',
+      prereqTitle: '本地个人字迹训练环境检查',
+      prereqGpu: 'NVIDIA CUDA 显卡',
+      prereqTorch: 'PyTorch CUDA 运行库',
+      prereqModels: 'SDT 与汉字识别模型',
+      prereqReady: '已就绪',
+      prereqMissing: '未安装',
+      goInstallMlPack: '一键前往安装训练扩展包 →',
+      testInStudioCta: '用此字迹前往工作室测试渲染 →',
       privacyNote: '隐私说明：你的作业、收集单与个人字迹档案仅保存在本地存储目录中，绝不上传云端。',
     },
     settings: {
@@ -392,6 +432,24 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       runtimeSubtitle: '所有核心引擎与排版组件均独立内置，无需手动安装 Python、Git 或系统 TeX Live。',
       recheckHealth: '重新检测环境',
       restartSidecar: '重启引擎',
+      installAllMissing: '一键安装全部缺失组件',
+      installingAll: '正在依次安装…',
+      startEngineNow: '立即启动',
+      installRepairPython: '一键下载安装 / 修复引擎',
+      installTinytexBtn: '一键下载并安装 TinyTeX',
+      viewDiagnostics: '查看启动诊断日志',
+      hideDiagnostics: '收起诊断日志',
+      sidecarRequiredHint: '请先启动或一键安装上方 Python 本地引擎',
+      mirrorLabel: '下载源',
+      mirrorCn: '自动国内镜像加速',
+      mirrorOfficial: '官方源 (GitHub / PyTorch)',
+      mirrorCustom: '自定义镜像',
+      cancelInstall: '取消安装',
+      retryInstall: '重试安装',
+      showInstallLogs: '展开实时安装日志',
+      hideInstallLogs: '收起实时安装日志',
+      statusStarting: '正在启动…',
+      statusError: '启动异常',
       clearCache: '清理渲染缓存',
       openInOs: '打开目录',
       cardSidecar: 'Python 本地引擎 (Sidecar)',
@@ -442,6 +500,8 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       renderAction: 'Render Pages',
       rendering: 'Rendering…',
       statusLive: 'Sidecar Live',
+      statusStarting: 'Starting Engine…',
+      statusError: 'Engine Error',
       statusOffline: 'Offline Preview',
       toggleSidebar: 'Toggle Document Sidebar',
       toggleInspector: 'Toggle Inspector Panel',
@@ -594,7 +654,16 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       selectedFiles: 'Selected files',
       startBuild: 'Build Hand Profile',
       building: 'Building Profile…',
-      progressHeading: 'Build Progress & Logs',
+      cancelBuild: 'Cancel Training',
+      progressHeading: 'Build Progress & Live Logs',
+      prereqTitle: 'Local Personal Hand Training Prerequisites',
+      prereqGpu: 'NVIDIA CUDA GPU',
+      prereqTorch: 'PyTorch CUDA Runtime',
+      prereqModels: 'SDT & Character Recogniser Models',
+      prereqReady: 'Ready',
+      prereqMissing: 'Missing',
+      goInstallMlPack: 'Install ML Extension Pack →',
+      testInStudioCta: 'Test Render in Studio with This Hand →',
       privacyNote: 'Privacy: Your homework PDFs, glyph sheets, and profiles stay 100% local on your machine.',
     },
     settings: {
@@ -607,6 +676,24 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       runtimeSubtitle: 'Python sidecar, TinyTeX/XeLaTeX, and asset packs are isolated and managed automatically.',
       recheckHealth: 'Recheck Health',
       restartSidecar: 'Restart Sidecar',
+      installAllMissing: 'Install All Missing Components',
+      installingAll: 'Installing…',
+      startEngineNow: 'Start Engine Now',
+      installRepairPython: 'One-Click Install / Repair Engine',
+      installTinytexBtn: 'One-Click Install TinyTeX',
+      viewDiagnostics: 'View Startup Diagnostics',
+      hideDiagnostics: 'Hide Diagnostics',
+      sidecarRequiredHint: 'Start or install the Python Sidecar Engine above first',
+      mirrorLabel: 'Download Source',
+      mirrorCn: 'CN Mirror Acceleration',
+      mirrorOfficial: 'Official (GitHub / PyTorch)',
+      mirrorCustom: 'Custom Mirror',
+      cancelInstall: 'Cancel Install',
+      retryInstall: 'Retry Install',
+      showInstallLogs: 'Show Live Install Logs',
+      hideInstallLogs: 'Hide Install Logs',
+      statusStarting: 'Starting…',
+      statusError: 'Startup Error',
       clearCache: 'Clear Cache',
       openInOs: 'Reveal Folder',
       cardSidecar: 'Bundled Python Sidecar',

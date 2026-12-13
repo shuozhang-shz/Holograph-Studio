@@ -11,11 +11,33 @@ from pathlib import Path
 from typing import Any
 
 
+def clean_win_path(value: str | Path | None) -> str | None:
+    """Strip Windows extended-length UNC prefix (\\\\?\\ or \\\\?\\UNC\\) which breaks kpathsea/TeX & tools."""
+    if value is None:
+        return None
+    s = str(value).strip()
+    if not s:
+        return None
+    if os.name == "nt":
+        if s.startswith("\\\\?\\UNC\\"):
+            s = "\\\\" + s[8:]
+        elif s.startswith("\\\\?\\"):
+            s = s[4:]
+    return s
+
+
+def _resolved_path(value: str | Path) -> Path:
+    cleaned = clean_win_path(value) or str(value)
+    p = Path(cleaned).expanduser().resolve()
+    c2 = clean_win_path(str(p))
+    return Path(c2) if c2 else p
+
+
 def detect_repo_root() -> Path:
     """Locate the Holograph Studio workspace root relative to this package."""
     # backend/holograph_studio_server/config.py -> repo root is 3 parents up
-    here = Path(__file__).resolve()
-    for parent in (here.parents[2], here.parents[1], Path.cwd()):
+    here = _resolved_path(__file__)
+    for parent in (here.parents[2], here.parents[1], _resolved_path(Path.cwd())):
         if (parent / "vendor" / "holograph" / "holograph").is_dir():
             return parent
     return here.parents[2]
@@ -28,31 +50,32 @@ def detect_vendor_dir(explicit: str | None = None) -> Path:
         os.environ.get("HOLOGRAPH_VENDOR_DIR"),
         os.environ.get("HOLOGRAPH_HOME"),
         str(detect_repo_root() / "vendor" / "holograph"),
-        str(Path(__file__).resolve().parents[2] / "vendor" / "holograph"),
+        str(_resolved_path(__file__).parents[2] / "vendor" / "holograph"),
     ]
     for c in candidates:
-        if not c:
+        cleaned = clean_win_path(c)
+        if not cleaned:
             continue
-        p = Path(c).expanduser().resolve()
+        p = _resolved_path(cleaned)
         if (p / "p1").is_dir() and (p / "p3").is_dir():
             return p
-    return (detect_repo_root() / "vendor" / "holograph").resolve()
+    return _resolved_path(detect_repo_root() / "vendor" / "holograph")
 
 
 def default_data_root() -> Path:
     """Choose a sensible writable default data root without touching Desktop."""
-    env_root = os.environ.get("HOLOGRAPH_DATA_ROOT")
+    env_root = clean_win_path(os.environ.get("HOLOGRAPH_DATA_ROOT"))
     if env_root:
-        return Path(env_root).expanduser().resolve()
+        return _resolved_path(env_root)
     repo = detect_repo_root()
     if (repo / "vendor" / "holograph").is_dir():
-        return (repo / "data_root").resolve()
+        return _resolved_path(repo / "data_root")
     if sys.platform == "darwin":
-        return (Path.home() / "Library" / "Application Support" / "HolographStudio" / "data").resolve()
-    local_app = os.environ.get("LOCALAPPDATA")
+        return _resolved_path(Path.home() / "Library" / "Application Support" / "HolographStudio" / "data")
+    local_app = clean_win_path(os.environ.get("LOCALAPPDATA"))
     if local_app:
-        return (Path(local_app) / "HolographStudio" / "data").resolve()
-    return (Path.home() / ".local" / "share" / "holograph-studio").resolve()
+        return _resolved_path(Path(local_app) / "HolographStudio" / "data")
+    return _resolved_path(Path.home() / ".local" / "share" / "holograph-studio")
 
 
 @dataclass
@@ -81,34 +104,37 @@ class StudioConfig:
         config_file: str | None = None,
     ) -> "StudioConfig":
         vdir = detect_vendor_dir(vendor_dir)
-        droot = Path(data_root).expanduser().resolve() if data_root else default_data_root()
+        droot = _resolved_path(data_root) if clean_win_path(data_root) else default_data_root()
         cfile = (
-            Path(config_file).expanduser().resolve()
-            if config_file
-            else Path(os.environ.get("HOLOGRAPH_STUDIO_CONFIG", str(droot / "studio-config.json"))).expanduser().resolve()
+            _resolved_path(config_file)
+            if clean_win_path(config_file)
+            else _resolved_path(os.environ.get("HOLOGRAPH_STUDIO_CONFIG", str(droot / "studio-config.json")))
         )
 
         saved: dict[str, Any] = {}
+        had_unc_prefix = False
         if cfile.is_file():
             try:
-                saved = json.loads(cfile.read_text(encoding="utf-8"))
+                raw_txt = cfile.read_text(encoding="utf-8")
+                had_unc_prefix = "\\\\?\\" in raw_txt
+                saved = json.loads(raw_txt)
             except Exception:
                 saved = {}
 
-        if not data_root and not os.environ.get("HOLOGRAPH_DATA_ROOT") and saved.get("dataRoot"):
-            droot = Path(saved["dataRoot"]).expanduser().resolve()
+        if not clean_win_path(data_root) and not clean_win_path(os.environ.get("HOLOGRAPH_DATA_ROOT")) and clean_win_path(saved.get("dataRoot")):
+            droot = _resolved_path(saved["dataRoot"])
 
         saved_matches_root = (
-            not saved.get("dataRoot") or Path(str(saved["dataRoot"])).expanduser().resolve() == droot
+            not clean_win_path(saved.get("dataRoot")) or _resolved_path(saved["dataRoot"]) == droot
         )
 
         def _pick_dir(saved_key: str, env_key: str, default_sub: str) -> Path:
-            if saved_matches_root and saved.get(saved_key):
-                return Path(str(saved[saved_key])).expanduser().resolve()
-            env_val = os.environ.get(env_key)
+            if saved_matches_root and clean_win_path(saved.get(saved_key)):
+                return _resolved_path(saved[saved_key])
+            env_val = clean_win_path(os.environ.get(env_key))
             if env_val:
-                return Path(env_val).expanduser().resolve()
-            return (droot / default_sub).resolve()
+                return _resolved_path(env_val)
+            return _resolved_path(droot / default_sub)
 
         models = _pick_dir("modelsDir", "HOLOGRAPH_MODELS_DIR", "models")
         cache = _pick_dir("cacheDir", "HOLOGRAPH_CACHE_DIR", "cache")
@@ -123,11 +149,16 @@ class StudioConfig:
             output_dir=output,
             config_file=cfile,
             ml_ext_dir=ml_ext,
-            tex_bin_dir=saved.get("texBinDir") or os.environ.get("FN_TEXBIN"),
-            pandoc_bin=saved.get("pandocBin") or os.environ.get("FN_PANDOC"),
-            textures_dir=saved.get("texturesDir") or os.environ.get("FN_TEXTURES"),
+            tex_bin_dir=clean_win_path(saved.get("texBinDir")) or clean_win_path(os.environ.get("FN_TEXBIN")),
+            pandoc_bin=clean_win_path(saved.get("pandocBin")) or clean_win_path(os.environ.get("FN_PANDOC")),
+            textures_dir=clean_win_path(saved.get("texturesDir")) or clean_win_path(os.environ.get("FN_TEXTURES")),
         )
         cfg.ensure_directories()
+        if had_unc_prefix:
+            try:
+                cfg.save()
+            except OSError:
+                pass
         return cfg
 
     def ensure_directories(self) -> None:
@@ -240,11 +271,11 @@ class StudioConfig:
         if updates.get("mlExtDir"):
             self.ml_ext_dir = Path(str(updates["mlExtDir"])).expanduser().resolve()
         if "texBinDir" in updates:
-            self.tex_bin_dir = str(updates["texBinDir"]).strip() or None
+            self.tex_bin_dir = clean_win_path(updates["texBinDir"])
         if "pandocBin" in updates:
-            self.pandoc_bin = str(updates["pandocBin"]).strip() or None
+            self.pandoc_bin = clean_win_path(updates["pandocBin"])
         if "texturesDir" in updates:
-            self.textures_dir = str(updates["texturesDir"]).strip() or None
+            self.textures_dir = clean_win_path(updates["texturesDir"])
         self.ensure_directories()
         self.save()
 

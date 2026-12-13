@@ -1,10 +1,11 @@
-use crate::bootstrap::{BootstrapConfig, RuntimePaths};
+use crate::bootstrap::{normalize_host_path_str, BootstrapConfig, RuntimePaths};
 use crate::process_guard::ProcessGuard;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
+use std::fs::OpenOptions;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
@@ -13,8 +14,12 @@ use tauri::{AppHandle, Emitter};
 
 const READY_PREFIX: &str = "HOLOGRAPH_SIDECAR_READY";
 const MAX_LOG_LINES: usize = 200;
-const READY_TIMEOUT_SECS: u64 = 20;
-const HEALTH_POLL_SECS: u64 = 10;
+const MAX_STDERR_LINES: usize = 80;
+/// Cold start under Windows Defender scanning bundled Python + C extensions can take 15-35s.
+const READY_TIMEOUT_SECS: u64 = 45;
+const HEALTH_POLL_SECS: u64 = 15;
+/// Cold `/api/v1/health` (importing holograph + probing XeLaTeX/Pandoc/GPU) can take 6-8s.
+const HEALTH_REQUEST_TIMEOUT_SECS: u64 = 12;
 const MAX_RESTARTS_IN_WINDOW: usize = 3;
 const RESTART_WINDOW_SECS: u64 = 60;
 
@@ -30,6 +35,7 @@ pub struct SidecarInfo {
     pub api_version: String,
     pub restart_count: u32,
     pub last_error: Option<String>,
+    pub last_stderr: Vec<String>,
     pub recent_logs: Vec<String>,
 }
 
@@ -58,7 +64,9 @@ struct SidecarInner {
     restart_count: u32,
     restart_timestamps: VecDeque<Instant>,
     last_error: Option<String>,
+    stderr_logs: VecDeque<String>,
     logs: VecDeque<String>,
+    log_file: Option<PathBuf>,
     child: Option<Child>,
     /// Held open while parent is alive; closing triggers macOS/Unix stdin-EOF watchdog in Python.
     stdin_sentinel: Option<ChildStdin>,
@@ -78,7 +86,9 @@ impl SidecarInner {
             restart_count: 0,
             restart_timestamps: VecDeque::new(),
             last_error: None,
+            stderr_logs: VecDeque::with_capacity(MAX_STDERR_LINES),
             logs: VecDeque::with_capacity(MAX_LOG_LINES),
+            log_file: None,
             child: None,
             stdin_sentinel: None,
             guard: None,
@@ -87,11 +97,29 @@ impl SidecarInner {
         }
     }
 
+    fn append_disk_log(&self, line: &str) {
+        if let Some(ref path) = self.log_file {
+            if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(path) {
+                let _ = writeln!(f, "{line}");
+            }
+        }
+    }
+
     fn push_log(&mut self, line: String) {
+        self.append_disk_log(&line);
         if self.logs.len() >= MAX_LOG_LINES {
             self.logs.pop_front();
         }
         self.logs.push_back(line);
+    }
+
+    fn push_stderr(&mut self, line: String) {
+        let cleaned = line.trim_end_matches('\r').to_string();
+        if self.stderr_logs.len() >= MAX_STDERR_LINES {
+            self.stderr_logs.pop_front();
+        }
+        self.stderr_logs.push_back(cleaned.clone());
+        self.push_log(format!("[stderr] {cleaned}"));
     }
 
     fn snapshot(&self) -> SidecarInfo {
@@ -106,6 +134,7 @@ impl SidecarInner {
             api_version: self.api_version.clone(),
             restart_count: self.restart_count,
             last_error: self.last_error.clone(),
+            last_stderr: self.stderr_logs.iter().cloned().collect(),
             recent_logs: self.logs.iter().cloned().collect(),
         }
     }
@@ -141,6 +170,7 @@ impl SidecarManager {
                 api_version: "v1".to_string(),
                 restart_count: 0,
                 last_error: Some("Sidecar state lock poisoned".to_string()),
+                last_stderr: Vec::new(),
                 recent_logs: Vec::new(),
             })
     }
@@ -158,14 +188,24 @@ impl SidecarManager {
         self.shutting_down.store(false, Ordering::SeqCst);
         let gen = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
 
+        let log_file = Path::new(&normalize_host_path_str(&cfg.data_root))
+            .join("logs")
+            .join("sidecar-shell.log");
+
         let python_exe = match &runtime.python_exe {
-            Some(p) => p.clone(),
+            Some(p) => normalize_host_path_str(p),
             None => {
-                let err = "Python runtime not found (expected bundled runtime/python or dev backend/.venv).".to_string();
+                let err = format!(
+                    "Python runtime not found (resourceDir={}, dataRoot={}).",
+                    runtime.resource_dir.as_deref().unwrap_or("<none>"),
+                    normalize_host_path_str(&cfg.data_root)
+                );
                 let snap = {
                     let mut st = self.inner.lock().map_err(|_| "lock poisoned".to_string())?;
+                    st.log_file = Some(log_file);
                     st.status = "error".to_string();
                     st.last_error = Some(err.clone());
+                    st.push_log(format!("[shell][error] {err}"));
                     st.snapshot()
                 };
                 Self::emit_status(app, &snap);
@@ -178,14 +218,24 @@ impl SidecarManager {
 
         {
             let mut st = self.inner.lock().map_err(|_| "lock poisoned".to_string())?;
+            st.log_file = Some(log_file);
             st.status = "starting".to_string();
             st.last_error = None;
             st.port = None;
             st.pid = None;
             st.token = Some(token.clone());
+            st.stderr_logs.clear();
             st.last_cfg = Some(cfg.clone());
             st.last_runtime = Some(runtime.clone());
-            st.push_log(format!("[shell] launching sidecar via {python_exe}"));
+            st.push_log(format!(
+                "[shell] launching sidecar via {python_exe} (dataRoot={}, texBin={})",
+                normalize_host_path_str(&cfg.data_root),
+                runtime
+                    .texbin_dir
+                    .as_deref()
+                    .map(normalize_host_path_str)
+                    .unwrap_or_else(|| "<missing>".to_string()),
+            ));
             Self::emit_status(app, &st.snapshot());
         }
 
@@ -198,6 +248,7 @@ impl SidecarManager {
             if let Ok(mut st) = self.inner.lock() {
                 st.status = "error".to_string();
                 st.last_error = Some(msg.clone());
+                st.push_log(format!("[shell][error] {msg}"));
                 Self::emit_status(app, &st.snapshot());
             }
             msg
@@ -236,13 +287,20 @@ impl SidecarManager {
             let reader = BufReader::new(stdout);
             let mut tx_opt = Some(ready_tx);
             for line in reader.lines().map_while(Result::ok) {
-                if let Some(hs) = parse_ready_line(&line) {
+                let is_ready = if let Some(hs) = parse_ready_line(&line) {
                     if let Some(tx) = tx_opt.take() {
                         let _ = tx.send(hs);
                     }
-                }
+                    true
+                } else {
+                    false
+                };
                 if let Ok(mut st) = inner_out.lock() {
-                    st.push_log(format!("[stdout] {line}"));
+                    if is_ready {
+                        st.push_log("[stdout] HOLOGRAPH_SIDECAR_READY (token redacted)".to_string());
+                    } else {
+                        st.push_log(format!("[stdout] {line}"));
+                    }
                 }
             }
         });
@@ -253,7 +311,7 @@ impl SidecarManager {
             let reader = BufReader::new(stderr);
             for line in reader.lines().map_while(Result::ok) {
                 if let Ok(mut st) = inner_err.lock() {
-                    st.push_log(format!("[stderr] {line}"));
+                    st.push_stderr(line);
                 }
             }
         });
@@ -264,6 +322,8 @@ impl SidecarManager {
             match ready_rx.recv_timeout(Duration::from_millis(150)) {
                 Ok(hs) => break Ok(hs),
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    // Give stderr reader thread a brief beat to flush final traceback lines
+                    std::thread::sleep(Duration::from_millis(120));
                     break Err("Sidecar exited before emitting HOLOGRAPH_SIDECAR_READY.".to_string());
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {
@@ -278,6 +338,8 @@ impl SidecarManager {
                     if let Ok(mut st) = self.inner.lock() {
                         if let Some(c) = st.child.as_mut() {
                             if let Ok(Some(exit)) = c.try_wait() {
+                                drop(st);
+                                std::thread::sleep(Duration::from_millis(120));
                                 break Err(format!(
                                     "Sidecar process exited prematurely with status: {exit}"
                                 ));
@@ -318,14 +380,29 @@ impl SidecarManager {
                 self.terminate_current_process();
                 let snap = {
                     let mut st = self.inner.lock().map_err(|_| "lock poisoned".to_string())?;
+                    let stderr_tail: Vec<String> = st
+                        .stderr_logs
+                        .iter()
+                        .rev()
+                        .take(5)
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .into_iter()
+                        .rev()
+                        .collect();
+                    let full_err = if stderr_tail.is_empty() {
+                        err_msg.clone()
+                    } else {
+                        format!("{err_msg} | stderr: {}", stderr_tail.join(" ; "))
+                    };
                     st.status = "error".to_string();
                     st.port = None;
-                    st.last_error = Some(err_msg.clone());
-                    st.push_log(format!("[shell][error] {err_msg}"));
+                    st.last_error = Some(full_err.clone());
+                    st.push_log(format!("[shell][error] {full_err}"));
                     st.snapshot()
                 };
                 Self::emit_status(app, &snap);
-                Err(err_msg)
+                Err(snap.last_error.unwrap_or(err_msg))
             }
         }
     }
@@ -520,7 +597,15 @@ fn build_sidecar_command(
     cfg: &BootstrapConfig,
     runtime: &RuntimePaths,
 ) -> Command {
-    let mut cmd = Command::new(python_exe);
+    let clean_py = normalize_host_path_str(python_exe);
+    let clean_data_root = normalize_host_path_str(&cfg.data_root);
+    let clean_models_dir = normalize_host_path_str(&cfg.paths.models_dir);
+    let clean_cache_dir = normalize_host_path_str(&cfg.paths.cache_dir);
+    let clean_output_dir = normalize_host_path_str(&cfg.paths.output_dir);
+    let clean_ml_ext_dir = normalize_host_path_str(&cfg.paths.ml_ext_dir);
+    let clean_studio_cfg = normalize_host_path_str(&runtime.studio_config_file);
+
+    let mut cmd = Command::new(&clean_py);
     cmd.args([
         "-m",
         "holograph_studio_server",
@@ -531,7 +616,7 @@ fn build_sidecar_command(
         "--parent-pid",
         &std::process::id().to_string(),
     ]);
-    cmd.current_dir(&cfg.data_root);
+    cmd.current_dir(&clean_data_root);
     cmd.stdin(Stdio::piped());
     cmd.stdout(Stdio::piped());
     cmd.stderr(Stdio::piped());
@@ -565,36 +650,43 @@ fn build_sidecar_command(
         cmd.env_remove(strip);
     }
 
-    // Isolated Python runtime flags
+    // Isolated Python runtime flags (never write __pycache__ into read-only Program Files!)
     cmd.env("PYTHONNOUSERSITE", "1");
     cmd.env("PYTHONUTF8", "1");
     cmd.env("PYTHONIOENCODING", "utf-8");
     cmd.env("PYTHONDONTWRITEBYTECODE", "1");
+    cmd.env("PYTHONUNBUFFERED", "1");
 
-    // Holograph Studio sidecar contract env vars (aligned with docs/core-api.md & #8/#9)
+    // Holograph Studio sidecar contract env vars (all UNC-stripped)
     cmd.env("HOLOGRAPH_TOKEN", token);
     cmd.env("HOLOGRAPH_SIDECAR_TOKEN", token);
-    cmd.env("HOLOGRAPH_DATA_ROOT", &cfg.data_root);
-    cmd.env("HOLOGRAPH_MODELS_DIR", &cfg.paths.models_dir);
-    cmd.env("HOLOGRAPH_CACHE_DIR", &cfg.paths.cache_dir);
-    cmd.env("HOLOGRAPH_OUTPUT_DIR", &cfg.paths.output_dir);
-    cmd.env("HOLOGRAPH_ML_EXT_DIR", &cfg.paths.ml_ext_dir);
-    cmd.env("HOLOGRAPH_STUDIO_CONFIG", &runtime.studio_config_file);
+    cmd.env("HOLOGRAPH_DATA_ROOT", &clean_data_root);
+    cmd.env("HOLOGRAPH_MODELS_DIR", &clean_models_dir);
+    cmd.env("HOLOGRAPH_CACHE_DIR", &clean_cache_dir);
+    cmd.env("HOLOGRAPH_OUTPUT_DIR", &clean_output_dir);
+    cmd.env("HOLOGRAPH_ML_EXT_DIR", &clean_ml_ext_dir);
+    cmd.env("HOLOGRAPH_STUDIO_CONFIG", &clean_studio_cfg);
+    cmd.env("HOLOGRAPH_BUNDLED_PYTHON", &clean_py);
+    if let Some(res) = &runtime.resource_dir {
+        cmd.env("HOLOGRAPH_RESOURCE_DIR", normalize_host_path_str(res));
+    }
 
-    let cache_dir = Path::new(&cfg.paths.cache_dir);
+    let cache_dir = Path::new(&clean_cache_dir);
     cmd.env("MPLCONFIGDIR", cache_dir.join("matplotlib"));
 
     let mut py_paths: Vec<String> = Vec::new();
     if let Some(backend) = &runtime.backend_dir {
-        cmd.env("HOLOGRAPH_BACKEND_DIR", backend);
-        py_paths.push(backend.clone());
+        let clean = normalize_host_path_str(backend);
+        cmd.env("HOLOGRAPH_BACKEND_DIR", &clean);
+        py_paths.push(clean);
     }
     if let Some(vendor) = &runtime.vendor_dir {
-        cmd.env("HOLOGRAPH_VENDOR_DIR", vendor);
-        cmd.env("HOLOGRAPH_APP_DIR", vendor);
-        py_paths.push(vendor.clone());
+        let clean = normalize_host_path_str(vendor);
+        cmd.env("HOLOGRAPH_VENDOR_DIR", &clean);
+        cmd.env("HOLOGRAPH_APP_DIR", &clean);
+        py_paths.push(clean);
     }
-    let ml_site = Path::new(&cfg.paths.ml_ext_dir).join("site-packages");
+    let ml_site = Path::new(&clean_ml_ext_dir).join("site-packages");
     if ml_site.is_dir() {
         py_paths.push(ml_site.to_string_lossy().to_string());
     }
@@ -607,14 +699,16 @@ fn build_sidecar_command(
     }
 
     if let Some(preload) = &runtime.preload_preset_tar {
-        cmd.env("HOLOGRAPH_PRELOAD_PRESET_TAR", preload);
+        cmd.env("HOLOGRAPH_PRELOAD_PRESET_TAR", normalize_host_path_str(preload));
     }
 
-    // Strict TinyTeX / XeLaTeX isolation
-    if let Some(texbin) = &runtime.texbin_dir {
-        cmd.env("FN_TEXBIN", texbin);
-        if let Some(tt_root) = &runtime.tinytex_root {
-            let root_p = Path::new(tt_root);
+    // Strict TinyTeX / XeLaTeX isolation (strictly UNC-free so kpathsea always resolves texmf.cnf)
+    if let Some(texbin_raw) = &runtime.texbin_dir {
+        let texbin = normalize_host_path_str(texbin_raw);
+        cmd.env("FN_TEXBIN", &texbin);
+        if let Some(tt_root_raw) = &runtime.tinytex_root {
+            let tt_root = normalize_host_path_str(tt_root_raw);
+            let root_p = Path::new(&tt_root);
             #[cfg(windows)]
             let cnf_sep = ";";
             #[cfg(not(windows))]
@@ -678,7 +772,7 @@ fn loopback_health_ok(port: u16, token: Option<&str>) -> bool {
         "GET",
         "/api/v1/health",
         token,
-        Duration::from_secs(3),
+        Duration::from_secs(HEALTH_REQUEST_TIMEOUT_SECS),
     ) {
         Ok(status) => (200..300).contains(&status),
         Err(_) => false,
@@ -756,5 +850,34 @@ mod tests {
         assert_eq!(a.len(), 64);
         assert_ne!(a, b);
         assert!(a.chars().all(|c| c.is_ascii_hexdigit()));
+    }
+
+    #[test]
+    fn test_build_sidecar_command_strips_unc_prefixes_in_env() {
+        let cfg = BootstrapConfig::from_data_root(Path::new(r"\\?\E:\User Data\HolographData"));
+        let rt = RuntimePaths {
+            is_dev: false,
+            resource_dir: Some(r"\\?\C:\Program Files\Holograph Studio".to_string()),
+            python_exe: Some(r"\\?\C:\Program Files\Holograph Studio\runtime\python\python.exe".to_string()),
+            tinytex_root: Some(r"\\?\C:\Program Files\Holograph Studio\runtime\tinytex".to_string()),
+            texbin_dir: Some(r"\\?\C:\Program Files\Holograph Studio\runtime\tinytex\bin\windows".to_string()),
+            vendor_dir: Some(r"\\?\C:\Program Files\Holograph Studio\app\holograph".to_string()),
+            backend_dir: Some(r"\\?\C:\Program Files\Holograph Studio\app\backend".to_string()),
+            preload_preset_tar: None,
+            studio_config_file: r"\\?\E:\User Data\HolographData\studio-config.json".to_string(),
+        };
+        let cmd = build_sidecar_command(rt.python_exe.as_deref().unwrap(), "tok", &cfg, &rt);
+        assert!(!cmd.get_program().to_string_lossy().starts_with(r"\\?\"));
+        for (k, v) in cmd.get_envs() {
+            if let Some(val) = v {
+                let s = val.to_string_lossy();
+                assert!(
+                    !s.contains(r"\\?\"),
+                    "Env var {:?} leaked UNC prefix: {}",
+                    k,
+                    s
+                );
+            }
+        }
     }
 }

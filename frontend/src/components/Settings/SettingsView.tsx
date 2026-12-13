@@ -3,6 +3,8 @@ import {
   Activity,
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Copy,
   Cpu,
   Download,
@@ -14,18 +16,22 @@ import {
   Monitor,
   Moon,
   Palette,
+  Play,
   RefreshCw,
   RotateCcw,
   Scale,
   Server,
+  Sparkles,
+  Square,
   Sun,
   Terminal,
   Trash2,
+  Wrench,
 } from 'lucide-react';
 import { holographApi } from '../../services/holographApi';
 import { isTauriRuntime, tauriBridge } from '../../services/tauriBridge';
 import { useStudio } from '../../state/StudioContext';
-import type { StorageDirectories, ThemePreference } from '../../types/holograph';
+import type { MirrorPreset, StorageDirectories, ThemePreference } from '../../types/holograph';
 
 type SettingsTab = 'runtime' | 'storage' | 'appearance' | 'licenses';
 
@@ -42,32 +48,75 @@ export const SettingsView: React.FC = () => {
     settings,
     updateSettings,
     health,
+    sidecarState,
+    sidecarDiagnostics,
     refreshHealth,
     restartSidecarEngine,
+    settingsFocusTarget,
+    clearSettingsFocus,
+    activeInstallTarget,
+    lastInstallTarget,
     assetJobRunning,
     assetJobProgress,
     assetJobStage,
     assetJobSpeedMb,
     assetJobLogs,
+    assetJobError,
+    cancelAssetJob,
+    installPythonRuntime,
+    installTinytexRuntime,
     startPresetPackDownload,
     importPresetPackFile,
     installMlExtensionPack,
+    installAllMissingComponents,
     showToast,
   } = useStudio();
   const isZh = settings.language === 'zh-CN';
 
   const [tab, setTab] = useState<SettingsTab>('runtime');
-  const [mirrorUrl, setMirrorUrl] = useState('');
+  const [presetMirrorMode, setPresetMirrorMode] = useState<MirrorPreset>('cn');
+  const [presetCustomUrl, setPresetCustomUrl] = useState('');
+  const [mlMirrorMode, setMlMirrorMode] = useState<MirrorPreset>('cn');
+  const [mlCustomPypi, setMlCustomPypi] = useState('');
+  const [mlCustomModelsUrl, setMlCustomModelsUrl] = useState('');
+  const [showSidecarDiag, setShowSidecarDiag] = useState(false);
+  const [showInstallLogs, setShowInstallLogs] = useState(true);
   const [dirs, setDirs] = useState<StorageDirectories>(settings.directories);
   const [copiedBib, setCopiedBib] = useState(false);
 
   const tarInputRef = useRef<HTMLInputElement>(null);
+  const mlCardRef = useRef<HTMLDivElement>(null);
+  const presetCardRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setDirs(settings.directories);
   }, [settings.directories]);
 
-  const handleBrowse = async (field: keyof Pick<StorageDirectories, 'dataRoot' | 'modelsDir' | 'cacheDir' | 'outputDir'>) => {
+  useEffect(() => {
+    if (!settingsFocusTarget) return;
+    setTab('runtime');
+    const timer = window.setTimeout(() => {
+      if (settingsFocusTarget === 'ml-pack') {
+        mlCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      } else if (settingsFocusTarget === 'preset-pack') {
+        presetCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+      clearSettingsFocus();
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [clearSettingsFocus, settingsFocusTarget]);
+
+  const isLive = health?.connection === 'live';
+  const isStarting = !isLive && (sidecarState === 'starting' || health?.connection === 'starting');
+  const isSidecarError = !isLive && (sidecarState === 'error' || Boolean(sidecarDiagnostics?.error));
+  const safeRuntimeMirror: 'cn' | 'official' = presetMirrorMode === 'official' ? 'official' : 'cn';
+  const hasMissingCore =
+    !isStarting &&
+    (!isLive || !health?.xelatex.healthy || !health?.presetPack.installed);
+
+  const handleBrowse = async (
+    field: keyof Pick<StorageDirectories, 'dataRoot' | 'modelsDir' | 'cacheDir' | 'outputDir'>,
+  ) => {
     const picked = await tauriBridge.pickDirectory(dirs[field]);
     if (picked) {
       setDirs((prev) => ({ ...prev, [field]: picked }));
@@ -77,7 +126,7 @@ export const SettingsView: React.FC = () => {
   };
 
   const handleOpenInOs = async (path: string) => {
-    const opened = await tauriBridge.openPathInOs(path);
+    const opened = await tauriBridge.openPathInOs(path, false);
     if (!opened) {
       showToast(isZh ? `目录路径：${path}` : `Path: ${path}`);
     }
@@ -125,6 +174,97 @@ export const SettingsView: React.FC = () => {
     }
   };
 
+  const triggerMlInstall = () => {
+    setShowInstallLogs(true);
+    void installMlExtensionPack({
+      action: 'install_all',
+      mirrorMode: mlMirrorMode,
+      pypiIndexUrl: mlMirrorMode === 'custom' ? mlCustomPypi.trim() || undefined : undefined,
+      modelsUrl: mlMirrorMode === 'custom' ? mlCustomModelsUrl.trim() || undefined : undefined,
+    });
+  };
+
+  const renderInstallProgressPanel = (showRetryFor?: () => void) => {
+    if (!assetJobRunning && assetJobLogs.length === 0 && !assetJobError) return null;
+    return (
+      <div
+        style={{
+          marginTop: 14,
+          padding: 12,
+          borderRadius: 'var(--radius-md)',
+          background: 'var(--bg-app)',
+          border: '1px solid var(--border-subtle)',
+        }}
+      >
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 500 }}>
+            {assetJobRunning && <Loader2 size={13} className="spin-icon" style={{ color: 'var(--accent)' }} />}
+            <span>{assetJobStage || (isZh ? '正在执行安装任务…' : 'Running installer…')}</span>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span style={{ fontVariantNumeric: 'tabular-nums', fontSize: 12 }}>
+              {assetJobProgress}%
+              {assetJobSpeedMb !== null ? ` · ${assetJobSpeedMb.toFixed(1)} MB/s` : ''}
+            </span>
+            {assetJobRunning && (
+              <button
+                type="button"
+                className="btn btn-danger-ghost btn-sm"
+                style={{ height: 22, padding: '0 7px', fontSize: 11 }}
+                onClick={() => void cancelAssetJob()}
+              >
+                <Square size={10} fill="currentColor" />
+                <span>{t.settings.cancelInstall}</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="render-progress-track" style={{ width: '100%', height: 6 }}>
+          <div className="render-progress-bar" style={{ width: `${assetJobProgress}%` }} />
+        </div>
+
+        {assetJobError && (
+          <div className="error-callout">
+            <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'flex-start', gap: 6 }}>
+                <AlertTriangle size={14} style={{ flexShrink: 0, marginTop: 2 }} />
+                <span>{assetJobError}</span>
+              </div>
+              {showRetryFor && !assetJobRunning && (
+                <button type="button" className="btn btn-secondary btn-sm" onClick={showRetryFor}>
+                  <RotateCcw size={12} />
+                  <span>{t.settings.retryInstall}</span>
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {assetJobLogs.length > 0 && (
+          <div style={{ marginTop: 8 }}>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              style={{ padding: '0 4px', fontSize: 11 }}
+              onClick={() => setShowInstallLogs((v) => !v)}
+            >
+              {showInstallLogs ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+              <span>{showInstallLogs ? t.settings.hideInstallLogs : t.settings.showInstallLogs}</span>
+            </button>
+            {showInstallLogs && (
+              <div className="log-console" style={{ maxHeight: 150, marginTop: 4 }}>
+                {assetJobLogs.map((ln, idx) => (
+                  <div key={idx}>{ln}</div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  };
+
   return (
     <div className="settings-shell">
       <aside className="settings-nav">
@@ -166,7 +306,7 @@ export const SettingsView: React.FC = () => {
       </aside>
 
       <main className="page-view">
-        <div className="page-container" style={{ maxWidth: 920 }}>
+        <div className="page-container" style={{ maxWidth: 940 }}>
           {/* TAB 1: RUNTIME & ASSETS */}
           {tab === 'runtime' && (
             <>
@@ -176,9 +316,21 @@ export const SettingsView: React.FC = () => {
                   <p className="page-subtitle">{t.settings.runtimeSubtitle}</p>
                 </div>
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  {hasMissingCore && (
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={assetJobRunning}
+                      onClick={() => void installAllMissingComponents(presetMirrorMode)}
+                    >
+                      {assetJobRunning ? <Loader2 size={14} className="spin-icon" /> : <Sparkles size={14} />}
+                      <span>{assetJobRunning ? t.settings.installingAll : t.settings.installAllMissing}</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="btn btn-secondary"
+                    disabled={assetJobRunning}
                     onClick={() => void restartSidecarEngine()}
                   >
                     <RotateCcw size={14} />
@@ -188,7 +340,7 @@ export const SettingsView: React.FC = () => {
                     type="button"
                     className="btn btn-secondary"
                     onClick={() => {
-                      void refreshHealth();
+                      void refreshHealth(true);
                       showToast(isZh ? '已刷新运行环境状态' : 'Runtime health refreshed');
                     }}
                   >
@@ -199,51 +351,156 @@ export const SettingsView: React.FC = () => {
               </div>
 
               <div className="health-grid">
-                {/* Python Sidecar */}
+                {/* 1. Python Sidecar Card */}
                 <div className="card">
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600 }}>
                       <Server size={16} style={{ color: 'var(--accent)' }} />
                       <span>{t.settings.cardSidecar}</span>
                     </div>
-                    <span className={`badge ${health?.sidecar.healthy ? 'badge-success' : 'badge-warning'}`}>
-                      {health?.sidecar.healthy ? t.settings.statusHealthy : t.settings.statusMissing}
-                    </span>
+                    {isLive ? (
+                      <span className="badge badge-success">{t.settings.statusHealthy}</span>
+                    ) : isStarting ? (
+                      <span className="badge badge-info">
+                        <Loader2 size={11} className="spin-icon" />
+                        <span>{t.settings.statusStarting}</span>
+                      </span>
+                    ) : isSidecarError ? (
+                      <span className="badge badge-danger">{t.settings.statusError}</span>
+                    ) : (
+                      <span className="badge badge-warning">{t.settings.statusMissing}</span>
+                    )}
                   </div>
+
                   <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 8 }}>
                     {isZh ? health?.sidecar.detailZh : health?.sidecar.detailEn}
                   </div>
-                  <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--text-tertiary)' }}>
-                    <div>Endpoint: {health?.endpoint ?? 'http://127.0.0.1:8765/api/v1'}</div>
-                    <div>Runtime: {health?.sidecar.version}</div>
+
+                  <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--text-tertiary)', marginBottom: 10 }}>
+                    {isLive && health?.endpoint && <div>Endpoint: {health.endpoint}</div>}
+                    <div>Runtime: {health?.sidecar.version || 'Python 3.12'}</div>
+                    {(health?.sidecar.path || sidecarDiagnostics?.pythonPath) && (
+                      <div style={{ wordBreak: 'break-all' }}>
+                        Path: {health?.sidecar.path || sidecarDiagnostics?.pythonPath}
+                      </div>
+                    )}
                   </div>
+
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    {!isLive && (
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        disabled={assetJobRunning || isStarting}
+                        onClick={() => void restartSidecarEngine()}
+                      >
+                        <Play size={12} fill="currentColor" />
+                        <span>{t.settings.startEngineNow}</span>
+                      </button>
+                    )}
+                    {isTauriRuntime() && (!isLive || isSidecarError) && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        disabled={assetJobRunning}
+                        onClick={() => void installPythonRuntime(safeRuntimeMirror)}
+                      >
+                        <Wrench size={12} />
+                        <span>{t.settings.installRepairPython}</span>
+                      </button>
+                    )}
+                    {(sidecarDiagnostics?.error || (sidecarDiagnostics?.lastStderr?.length ?? 0) > 0) && (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={() => setShowSidecarDiag((v) => !v)}
+                      >
+                        {showSidecarDiag ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                        <span>{showSidecarDiag ? t.settings.hideDiagnostics : t.settings.viewDiagnostics}</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {showSidecarDiag && sidecarDiagnostics && (
+                    <div className="log-console" style={{ maxHeight: 130, marginTop: 8 }}>
+                      {sidecarDiagnostics.error && (
+                        <div style={{ color: '#f87171' }}>[error] {sidecarDiagnostics.error}</div>
+                      )}
+                      {sidecarDiagnostics.resourceDir && <div>resourceDir: {sidecarDiagnostics.resourceDir}</div>}
+                      {sidecarDiagnostics.dataRoot && <div>dataRoot: {sidecarDiagnostics.dataRoot}</div>}
+                      {sidecarDiagnostics.lastStderr.map((ln, i) => (
+                        <div key={i}>{ln}</div>
+                      ))}
+                    </div>
+                  )}
+
+                  {(activeInstallTarget === 'python' || (!activeInstallTarget && lastInstallTarget === 'python')) &&
+                    renderInstallProgressPanel(() => void installPythonRuntime(safeRuntimeMirror))}
                 </div>
 
-                {/* Bundled XeLaTeX / TinyTeX */}
+                {/* 2. Bundled XeLaTeX / TinyTeX Card */}
                 <div className="card">
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600 }}>
                       <Terminal size={16} style={{ color: 'var(--accent)' }} />
                       <span>{t.settings.cardTex}</span>
                     </div>
-                    <span className={`badge ${health?.xelatex.healthy ? 'badge-success' : 'badge-warning'}`}>
-                      {health?.xelatex.healthy ? t.settings.statusHealthy : t.settings.statusMissing}
-                    </span>
+                    {health?.xelatex.healthy ? (
+                      <span className="badge badge-success">{t.settings.statusHealthy}</span>
+                    ) : isStarting ? (
+                      <span className="badge badge-info">
+                        <Loader2 size={11} className="spin-icon" />
+                        <span>{t.settings.statusStarting}</span>
+                      </span>
+                    ) : (
+                      <span className="badge badge-warning">{t.settings.statusMissing}</span>
+                    )}
                   </div>
+
                   <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 8 }}>
                     {isZh ? health?.xelatex.detailZh : health?.xelatex.detailEn}
                   </div>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+
+                  {health?.xelatex.path && (
+                    <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--text-tertiary)', marginBottom: 8, wordBreak: 'break-all' }}>
+                      FN_TEXBIN: {health.xelatex.path}
+                    </div>
+                  )}
+
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginBottom: 10 }}>
                     {(health?.xelatex.packagesVerified ?? ['amsmath', 'ctex', 'tikz', 'circuitikz']).map((pkg) => (
                       <span key={pkg} className="format-badge">
                         {pkg}
                       </span>
                     ))}
                   </div>
+
+                  {!health?.xelatex.healthy && !isStarting && (
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      disabled={assetJobRunning}
+                      onClick={() => void installTinytexRuntime(safeRuntimeMirror)}
+                    >
+                      {assetJobRunning && activeInstallTarget === 'tinytex' ? (
+                        <Loader2 size={12} className="spin-icon" />
+                      ) : (
+                        <Download size={12} />
+                      )}
+                      <span>{t.settings.installTinytexBtn}</span>
+                    </button>
+                  )}
+
+                  {(activeInstallTarget === 'tinytex' || (!activeInstallTarget && lastInstallTarget === 'tinytex')) &&
+                    renderInstallProgressPanel(() => void installTinytexRuntime(safeRuntimeMirror))}
                 </div>
 
-                {/* 202 MB Preset Data Pack */}
-                <div className="card" style={{ gridColumn: '1 / -1' }}>
+                {/* 3. 202 MB Preset Data Pack Card */}
+                <div
+                  ref={presetCardRef}
+                  className={`card ${settingsFocusTarget === 'preset-pack' ? 'card-highlight-ring' : ''}`}
+                  style={{ gridColumn: '1 / -1' }}
+                >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600 }}>
                       <FileArchive size={16} style={{ color: 'var(--accent)' }} />
@@ -258,28 +515,80 @@ export const SettingsView: React.FC = () => {
                   <p style={{ margin: '0 0 10px', fontSize: 12.5, color: 'var(--text-secondary)' }}>
                     {isZh ? health?.presetPack.detailZh : health?.presetPack.detailEn}
                   </p>
+
+                  {!isLive && (
+                    <div
+                      style={{
+                        marginBottom: 10,
+                        padding: '8px 10px',
+                        borderRadius: 'var(--radius-sm)',
+                        background: 'var(--warning-soft)',
+                        color: 'var(--warning)',
+                        fontSize: 12,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                      }}
+                    >
+                      <span>{t.settings.sidecarRequiredHint}</span>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        disabled={assetJobRunning}
+                        onClick={() => void restartSidecarEngine()}
+                      >
+                        {t.settings.startEngineNow}
+                      </button>
+                    </div>
+                  )}
+
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                    <input
-                      type="text"
-                      className="studio-input"
-                      style={{ flex: 1, minWidth: 240 }}
-                      value={mirrorUrl}
-                      placeholder={t.settings.mirrorPlaceholder}
-                      onChange={(e) => setMirrorUrl(e.target.value)}
-                    />
+                    <select
+                      className="studio-select"
+                      style={{ width: 200 }}
+                      value={presetMirrorMode}
+                      onChange={(e) => setPresetMirrorMode(e.target.value as MirrorPreset)}
+                      aria-label={t.settings.mirrorLabel}
+                    >
+                      <option value="cn">{t.settings.mirrorCn}</option>
+                      <option value="official">{t.settings.mirrorOfficial}</option>
+                      <option value="custom">{t.settings.mirrorCustom}</option>
+                    </select>
+
+                    {presetMirrorMode === 'custom' && (
+                      <input
+                        type="text"
+                        className="studio-input"
+                        style={{ flex: 1, minWidth: 220 }}
+                        value={presetCustomUrl}
+                        placeholder={t.settings.mirrorPlaceholder}
+                        onChange={(e) => setPresetCustomUrl(e.target.value)}
+                      />
+                    )}
+
                     <button
                       type="button"
                       className="btn btn-primary"
-                      disabled={assetJobRunning}
-                      onClick={() => void startPresetPackDownload(mirrorUrl.trim() || undefined)}
+                      disabled={assetJobRunning || !isLive}
+                      onClick={() =>
+                        void startPresetPackDownload(
+                          presetMirrorMode === 'custom' ? presetCustomUrl.trim() || undefined : undefined,
+                          presetMirrorMode,
+                        )
+                      }
                     >
-                      {assetJobRunning ? <Loader2 size={14} className="spin-icon" /> : <Download size={14} />}
+                      {assetJobRunning && activeInstallTarget === 'preset' ? (
+                        <Loader2 size={14} className="spin-icon" />
+                      ) : (
+                        <Download size={14} />
+                      )}
                       <span>{t.settings.downloadOnline}</span>
                     </button>
                     <button
                       type="button"
                       className="btn btn-secondary"
-                      disabled={assetJobRunning}
+                      disabled={assetJobRunning || !isLive}
                       onClick={() => void handleOfflineTarClick()}
                     >
                       <FolderOpen size={14} />
@@ -300,65 +609,176 @@ export const SettingsView: React.FC = () => {
                     />
                   </div>
 
-                  {(assetJobRunning || assetJobLogs.length > 0) && (
-                    <div style={{ marginTop: 12 }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 4 }}>
-                        <span>{assetJobStage}</span>
-                        <span style={{ fontVariantNumeric: 'tabular-nums' }}>
-                          {assetJobProgress}%
-                          {assetJobSpeedMb !== null ? ` · ${assetJobSpeedMb.toFixed(1)} MB/s` : ''}
-                        </span>
-                      </div>
-                      <div className="render-progress-track" style={{ width: '100%', height: 6 }}>
-                        <div className="render-progress-bar" style={{ width: `${assetJobProgress}%` }} />
-                      </div>
-                      {assetJobLogs.length > 0 && (
-                        <div className="log-console" style={{ maxHeight: 110 }}>
-                          {assetJobLogs.map((ln, idx) => (
-                            <div key={idx}>{ln}</div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  )}
+                  {(activeInstallTarget === 'preset' || (!activeInstallTarget && lastInstallTarget === 'preset')) &&
+                    renderInstallProgressPanel(() =>
+                      void startPresetPackDownload(
+                        presetMirrorMode === 'custom' ? presetCustomUrl.trim() || undefined : undefined,
+                        presetMirrorMode,
+                      ),
+                    )}
                 </div>
 
-                {/* Optional ML / PyTorch CUDA Extension Pack */}
-                <div className="card" style={{ gridColumn: '1 / -1' }}>
+                {/* 4. Optional ML / PyTorch CUDA Extension Pack Card */}
+                <div
+                  ref={mlCardRef}
+                  className={`card ${settingsFocusTarget === 'ml-pack' ? 'card-highlight-ring' : ''}`}
+                  style={{ gridColumn: '1 / -1' }}
+                >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600 }}>
                       <Cpu size={16} style={{ color: 'var(--gpu)' }} />
                       <span>{t.settings.cardMlPack}</span>
                     </div>
-                    <span className={`badge ${health?.mlPack.installed ? 'badge-success' : 'badge-gpu'}`}>
-                      {health?.mlPack.installed ? t.settings.statusHealthy : t.settings.statusOptional}
+                    <span className={`badge ${health?.mlPack.ready ? 'badge-success' : 'badge-gpu'}`}>
+                      {health?.mlPack.ready ? t.settings.statusHealthy : t.settings.statusOptional}
                     </span>
                   </div>
                   <p style={{ margin: '0 0 10px', fontSize: 12.5, color: 'var(--text-secondary)' }}>
                     {isZh ? health?.mlPack.detailZh : health?.mlPack.detailEn}
                   </p>
-                  <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between' }}>
-                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                      <span className="badge badge-neutral">
-                        GPU: {health?.gpu.available ? health.gpu.name : 'Not detected'}
-                      </span>
-                      <span className="badge badge-neutral">
-                        PyTorch CUDA: {health?.mlPack.torchCudaReady ? 'OK' : 'Pending'}
-                      </span>
-                      <span className="badge badge-neutral">
-                        SDT Checkpoints: {health?.mlPack.sdtWeightsReady ? 'OK' : 'Pending'}
-                      </span>
-                    </div>
+
+                  {/* Real Granular Diagnostic Badges */}
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
+                    <span className={`badge ${health?.gpu.available ? 'badge-success' : 'badge-neutral'}`}>
+                      GPU:{' '}
+                      {isStarting
+                        ? t.settings.statusStarting
+                        : !isLive
+                          ? isZh
+                            ? '引擎未运行'
+                            : 'Engine offline'
+                          : health.gpu.available
+                            ? `${health.gpu.name}${health.gpu.vramGb ? ` (${health.gpu.vramGb} GB)` : ''}`
+                            : isZh
+                              ? '未检测到 NVIDIA 显卡'
+                              : 'No NVIDIA GPU'}
+                    </span>
+
+                    <span className={`badge ${health?.mlPack.torchCudaReady ? 'badge-success' : 'badge-warning'}`}>
+                      PyTorch CUDA:{' '}
+                      {isStarting
+                        ? t.settings.statusStarting
+                        : !isLive
+                          ? isZh
+                            ? '需启动引擎'
+                            : 'Needs engine'
+                          : health.mlPack.torchCudaReady
+                            ? `${isZh ? '已就绪' : 'Ready'}${health.mlPack.torchVersion ? ` (${health.mlPack.torchVersion})` : ''}`
+                            : health.mlPack.torchInstalled
+                              ? isZh
+                                ? '仅 CPU 版'
+                                : 'CPU-only'
+                              : isZh
+                                ? '未安装'
+                                : 'Not installed'}
+                    </span>
+
+                    <span className={`badge ${health?.mlPack.sdtWeightsReady ? 'badge-success' : 'badge-warning'}`}>
+                      SDT 权重:{' '}
+                      {isStarting
+                        ? t.settings.statusStarting
+                        : !isLive
+                          ? isZh
+                            ? '需启动引擎'
+                            : 'Needs engine'
+                          : health.mlPack.sdtWeightsReady
+                            ? isZh
+                              ? '已就绪'
+                              : 'Ready'
+                            : isZh
+                              ? '未安装'
+                              : 'Missing'}
+                    </span>
+
+                    <span className={`badge ${health?.mlPack.recognisersReady ? 'badge-success' : 'badge-warning'}`}>
+                      OCR 识别模型:{' '}
+                      {isStarting
+                        ? t.settings.statusStarting
+                        : !isLive
+                          ? isZh
+                            ? '需启动引擎'
+                            : 'Needs engine'
+                          : health.mlPack.recognisersReady
+                            ? isZh
+                              ? '已就绪'
+                              : 'Ready'
+                            : isZh
+                              ? '未安装'
+                              : 'Missing'}
+                    </span>
+                  </div>
+
+                  {isLive &&
+                    ((health?.mlPack.missingPackages?.length ?? 0) > 0 ||
+                      (health?.mlPack.missingCheckpoints?.length ?? 0) > 0) && (
+                      <div
+                        style={{
+                          marginBottom: 10,
+                          fontSize: 11.5,
+                          color: 'var(--text-tertiary)',
+                          fontFamily: 'var(--font-mono)',
+                        }}
+                      >
+                        {health.mlPack.missingPackages.length > 0 && (
+                          <div>Missing packages: {health.mlPack.missingPackages.join(', ')}</div>
+                        )}
+                        {health.mlPack.missingCheckpoints.length > 0 && (
+                          <div>Missing checkpoints: {health.mlPack.missingCheckpoints.join(', ')}</div>
+                        )}
+                      </div>
+                    )}
+
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                    <select
+                      className="studio-select"
+                      style={{ width: 210 }}
+                      value={mlMirrorMode}
+                      onChange={(e) => setMlMirrorMode(e.target.value as MirrorPreset)}
+                      aria-label={t.settings.mirrorLabel}
+                    >
+                      <option value="cn">{t.settings.mirrorCn}</option>
+                      <option value="official">{t.settings.mirrorOfficial}</option>
+                      <option value="custom">{t.settings.mirrorCustom}</option>
+                    </select>
+
+                    {mlMirrorMode === 'custom' && (
+                      <>
+                        <input
+                          type="text"
+                          className="studio-input"
+                          style={{ flex: 1, minWidth: 180 }}
+                          value={mlCustomPypi}
+                          placeholder="PyPI / CUDA Wheel Index URL"
+                          onChange={(e) => setMlCustomPypi(e.target.value)}
+                        />
+                        <input
+                          type="text"
+                          className="studio-input"
+                          style={{ flex: 1, minWidth: 180 }}
+                          value={mlCustomModelsUrl}
+                          placeholder="Models Mirror URL (optional)"
+                          onChange={(e) => setMlCustomModelsUrl(e.target.value)}
+                        />
+                      </>
+                    )}
+
                     <button
                       type="button"
-                      className="btn btn-secondary"
-                      disabled={assetJobRunning}
-                      onClick={() => void installMlExtensionPack('install_torch_cuda')}
+                      className="btn btn-primary"
+                      disabled={assetJobRunning || !isLive}
+                      onClick={triggerMlInstall}
                     >
-                      <Download size={14} />
+                      {assetJobRunning && activeInstallTarget === 'ml' ? (
+                        <Loader2 size={14} className="spin-icon" />
+                      ) : (
+                        <Download size={14} />
+                      )}
                       <span>{t.settings.installMlPack}</span>
                     </button>
                   </div>
+
+                  {(activeInstallTarget === 'ml' || (!activeInstallTarget && lastInstallTarget === 'ml')) &&
+                    renderInstallProgressPanel(triggerMlInstall)}
                 </div>
               </div>
             </>

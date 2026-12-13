@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import hmac
 import json
 import os
@@ -18,7 +19,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 
 from . import API_VERSION, __version__
-from .assets import inspect_assets, start_ml_pack_job, start_preset_pack_job
+from .assets import inspect_assets, start_ml_pack_job, start_preset_pack_job, start_tinytex_install_job
 from .catalog import (
     INKS_CATALOG,
     LOOKS_CATALOG,
@@ -48,6 +49,7 @@ from .runtime_shim import (
     arch_name,
     discover_pandoc,
     discover_texbin,
+    invalidate_probe_caches,
     platform_name,
     probe_gpu,
     probe_pandoc,
@@ -151,18 +153,24 @@ def create_app(
 
     # ------------------------------------------------------------------ Health
     @app.get("/api/v1/health")
-    def get_health():
-        import holograph
-
+    def get_health(fresh: bool = False):
+        if fresh:
+            invalidate_probe_caches()
         tex_bin = discover_texbin(config)
-        tex_info = probe_tex(tex_bin)
         pandoc_bin = discover_pandoc(config)
-        pandoc_info = probe_pandoc(pandoc_bin)
-        gpu_info = probe_gpu()
-        assets_info = inspect_assets(config)
+        # Parallelize external subprocess probes (TeX + Pandoc + GPU/PyTorch) for snappy cold boot!
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            f_tex = pool.submit(probe_tex, tex_bin, force_refresh=fresh)
+            f_pan = pool.submit(probe_pandoc, pandoc_bin, force_refresh=fresh)
+            f_gpu = pool.submit(probe_gpu, config, force_refresh=fresh)
+            tex_info = f_tex.result()
+            pandoc_info = f_pan.result()
+            gpu_info = f_gpu.result()
+
+        assets_info = inspect_assets(config, force_refresh_gpu=False)
         paths_info = config.to_paths_dict()
 
-        can_build = bool(gpu_info["cudaAvailable"] and assets_info["mlPackReady"])
+        can_build = bool(assets_info["ready"])
         gpu_out = {**gpu_info, "canBuildProfiles": can_build}
 
         return {
@@ -170,7 +178,7 @@ def create_app(
             "connection": "live",
             "apiVersion": API_VERSION,
             "sidecarVersion": __version__,
-            "holographVersion": getattr(holograph, "__version__", "0.1.0"),
+            "holographVersion": "0.1.0",
             "platform": platform_name(),
             "arch": arch_name(),
             "python": {
@@ -216,7 +224,7 @@ def create_app(
                 "healthy": assets_info["presetPackInstalled"],
                 "version": "data-v1 (holograph-data-v1.tar.gz)",
                 "path": str(config.data_root / "data" / "p3"),
-                "sizeMb": 211,
+                "sizeMb": 202,
                 "presetsInstalled": assets_info["presetsReadyCount"],
                 "presetsTotal": assets_info["presetsTotalCount"],
                 "sha256Verified": assets_info["presetPackInstalled"],
@@ -224,23 +232,32 @@ def create_app(
                 "detailEn": f"{assets_info['presetsReadyCount']}/{assets_info['presetsTotalCount']} preset hands & MathWriting symbols installed (CC BY-NC-SA 4.0).",
             },
             "mlPack": {
-                "installed": assets_info["mlPackReady"],
-                "healthy": assets_info["mlPackReady"],
+                "installed": assets_info["ready"],
+                "healthy": assets_info["ready"],
+                "ready": assets_info["ready"],
                 "version": "PyTorch CUDA + SDT + holograph-models-v1",
                 "path": str(config.ml_ext_dir),
-                "sizeMb": 3500,
+                "sizeMb": 3200,
+                "gpuAvailable": assets_info["gpuAvailable"],
+                "gpuName": assets_info["gpuName"],
+                "vramMb": assets_info["vramMb"],
+                "torchInstalled": assets_info["torchInstalled"],
+                "torchVersion": assets_info["torchVersion"],
+                "cudaAvailable": assets_info["cudaAvailable"],
                 "torchCudaReady": assets_info["torchCudaReady"],
+                "sdtCodeReady": assets_info["sdtCodeReady"],
                 "sdtWeightsReady": assets_info["sdtWeightsReady"],
+                "sdtContentReady": assets_info["sdtContentReady"],
                 "recognisersReady": assets_info["recognisersReady"],
+                "modelsInstalled": assets_info["modelsInstalled"],
+                "missingPackages": assets_info["missingPackages"],
+                "missingCheckpoints": assets_info["missingCheckpoints"],
                 "missingMlFiles": assets_info["missingMlFiles"],
-                "detailZh": (
-                    "个人字迹建档 GPU 扩展包已就绪。"
-                    if assets_info["mlPackReady"]
-                    else "仅本地建档与 SDT 微调需要；使用预设字迹或导入 .holograph-hand 无需安装。"
-                ),
+                "reason": assets_info["reason"],
+                "detailZh": assets_info["reason"],
                 "detailEn": (
                     "GPU personal-handwriting pack is ready."
-                    if assets_info["mlPackReady"]
+                    if assets_info["ready"]
                     else "Only needed to train personal hands locally; preset & imported hands run on CPU."
                 ),
             },
@@ -425,6 +442,7 @@ def create_app(
             sheet_kind=body.get("sheetKind"),
             base_profile=body.get("baseProfile"),
             min_own=int(body.get("minOwn", 3)),
+            steps=int(body["steps"]) if body.get("steps") is not None else None,
             force=bool(body.get("force", False)),
         )
         return JSONResponse(
@@ -516,6 +534,7 @@ def create_app(
             action=str(body.get("action") or ("import_file" if body.get("filePath") else "download")),
             url=body.get("url"),
             file_path=body.get("filePath"),
+            mirror=str(body.get("mirror") or "auto"),
             skip_sha256=bool(body.get("skipSha256", False)),
         )
         return JSONResponse(
@@ -534,20 +553,49 @@ def create_app(
         body = json.loads(raw_body) if raw_body else {}
         action = str(body.get("action") or "status")
         if action == "status":
-            return {"gpu": probe_gpu(), "assets": inspect_assets(config), "mlExtDir": str(config.ml_ext_dir)}
+            return {
+                "gpu": probe_gpu(config, force_refresh=True),
+                "assets": inspect_assets(config, force_refresh_gpu=False),
+                "mlExtDir": str(config.ml_ext_dir),
+            }
         job = start_ml_pack_job(
             config,
             jobs,
             action=action,
+            mirror=str(body.get("mirror") or "auto"),
             models_url=body.get("modelsUrl"),
             models_file_path=body.get("modelsFilePath"),
             sdt_dir=body.get("sdtDir"),
             sdt_data_dir=body.get("sdtDataDir"),
             sdt_zh_ckpt=body.get("sdtZhCkpt"),
             sdt_en_ckpt=body.get("sdtEnCkpt"),
+            sdt_zh_url=body.get("sdtZhUrl"),
+            sdt_en_url=body.get("sdtEnUrl"),
+            sdt_zip_url=body.get("sdtZipUrl"),
             cuda_index_url=body.get("cudaIndexUrl"),
             pip_mirror=body.get("pipMirror"),
             skip_sha256=bool(body.get("skipSha256", False)),
+            force=bool(body.get("force", False)),
+        )
+        return JSONResponse(
+            status_code=202,
+            content={
+                "jobId": job.job_id,
+                "status": job.status,
+                "eventsUrl": f"/api/v1/jobs/{job.job_id}/events",
+                "pollUrl": f"/api/v1/jobs/{job.job_id}",
+            },
+        )
+
+    @app.post("/api/v1/assets/tinytex")
+    async def post_tinytex_install(request: Request):
+        raw_body = await request.body()
+        body = json.loads(raw_body) if raw_body else {}
+        job = start_tinytex_install_job(
+            config,
+            jobs,
+            mirror=str(body.get("mirror") or "auto"),
+            url=body.get("url"),
         )
         return JSONResponse(
             status_code=202,
@@ -568,6 +616,7 @@ def create_app(
         body = await request.json()
         config.update_paths(body)
         apply_upstream_shims(config)
+        invalidate_probe_caches()
         return config.to_paths_dict()
 
     @app.post("/api/v1/cache/clear")

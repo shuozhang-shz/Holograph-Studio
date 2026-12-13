@@ -10,6 +10,7 @@ export const FirstRunBanner: React.FC = () => {
     setView,
     firstRunDismissed,
     dismissFirstRunBanner,
+    installTinytexRuntime,
     startPresetPackDownload,
     importPresetPackFile,
     assetJobRunning,
@@ -54,6 +55,20 @@ export const FirstRunBanner: React.FC = () => {
       </div>
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+        {missingTex && (
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            disabled={assetJobRunning}
+            onClick={() => {
+              setView('settings');
+              void installTinytexRuntime('cn');
+            }}
+          >
+            <Download size={12} />
+            <span>{t.settings.installTinytexBtn}</span>
+          </button>
+        )}
         {missingPresets && (
           <>
             <button
@@ -62,7 +77,7 @@ export const FirstRunBanner: React.FC = () => {
               disabled={assetJobRunning}
               onClick={() => {
                 setView('settings');
-                void startPresetPackDownload();
+                void startPresetPackDownload(undefined, 'cn');
               }}
             >
               <Download size={12} />

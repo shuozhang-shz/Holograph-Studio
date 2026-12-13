@@ -1,3 +1,5 @@
+import type { RuntimeInstallProgressEvent, SidecarDiagnostics } from '../types/holograph';
+
 export interface SidecarConnectionInfo {
   port: number;
   token: string;
@@ -6,6 +8,8 @@ export interface SidecarConnectionInfo {
   status?: string;
   running?: boolean;
   apiVersion?: string;
+  lastError?: string | null;
+  recentLogs?: string[];
 }
 
 export interface BootstrapConfig {
@@ -87,6 +91,27 @@ export function normalizeSidecarInfo(
     status,
     running: raw.running !== undefined ? Boolean(raw.running) : status === 'running' || port > 0,
     apiVersion: raw.apiVersion !== undefined ? String(raw.apiVersion) : 'v1',
+    lastError: raw.lastError !== undefined ? (raw.lastError ? String(raw.lastError) : null) : null,
+    recentLogs: Array.isArray(raw.recentLogs) ? raw.recentLogs.map(String) : undefined,
+  };
+}
+
+export function normalizeSidecarDiagnostics(
+  raw: Record<string, unknown> | null | undefined,
+): SidecarDiagnostics | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const stderrRaw = raw.lastStderr ?? raw.last_stderr ?? raw.recentLogs ?? raw.recent_logs;
+  return {
+    status: String(raw.status ?? 'unknown'),
+    port: raw.port !== undefined && raw.port !== null ? Number(raw.port) : null,
+    error: (raw.error ?? raw.lastError ?? raw.last_error) ? String(raw.error ?? raw.lastError ?? raw.last_error) : null,
+    lastStderr: Array.isArray(stderrRaw) ? stderrRaw.map(String) : [],
+    pythonPath: (raw.pythonPath ?? raw.python_path) ? String(raw.pythonPath ?? raw.python_path) : null,
+    texBin: (raw.texBin ?? raw.tex_bin) ? String(raw.texBin ?? raw.tex_bin) : null,
+    resourceDir: (raw.resourceDir ?? raw.resource_dir) ? String(raw.resourceDir ?? raw.resource_dir) : null,
+    dataRoot: (raw.dataRoot ?? raw.data_root) ? String(raw.dataRoot ?? raw.data_root) : null,
+    pythonPresent: Boolean(raw.pythonPresent ?? raw.python_present),
+    tinytexPresent: Boolean(raw.tinytexPresent ?? raw.tinytex_present),
   };
 }
 
@@ -131,8 +156,87 @@ export class TauriBridge {
     return normalizeSidecarInfo(raw);
   }
 
+  async getSidecarRawStatus(): Promise<{ status: string; info: SidecarConnectionInfo | null; lastError: string | null }> {
+    if (!this.isDesktopRuntime()) {
+      return { status: 'offline_browser', info: null, lastError: null };
+    }
+    try {
+      const raw = await callTauriInvoke<Record<string, unknown>>('get_sidecar_info');
+      const status = String(raw?.status ?? 'starting');
+      const lastError = raw?.lastError ? String(raw.lastError) : raw?.last_error ? String(raw.last_error) : null;
+      return { status, info: normalizeSidecarInfo(raw), lastError };
+    } catch (err) {
+      return { status: 'error', info: null, lastError: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  async getSidecarDiagnostics(): Promise<SidecarDiagnostics | null> {
+    if (!this.isDesktopRuntime()) return null;
+    try {
+      const raw = await callTauriInvoke<Record<string, unknown>>('get_sidecar_diagnostics');
+      return normalizeSidecarDiagnostics(raw);
+    } catch {
+      return null;
+    }
+  }
+
+  async installPythonRuntime(mirror?: string, pipIndexUrl?: string): Promise<SidecarConnectionInfo | null> {
+    if (!this.isDesktopRuntime()) {
+      throw new Error('install_python_runtime requires the Tauri desktop shell');
+    }
+    const raw = await callTauriInvoke<Record<string, unknown>>('install_python_runtime', {
+      mirror: mirror ?? null,
+      pipIndexUrl: pipIndexUrl ?? null,
+    });
+    const nested = (raw?.sidecar as Record<string, unknown> | undefined) ?? raw;
+    return normalizeSidecarInfo(nested);
+  }
+
+  async installTinytexRuntime(
+    mirror?: string,
+  ): Promise<{ texBin?: string | null; sidecar?: SidecarConnectionInfo | null }> {
+    if (!this.isDesktopRuntime()) {
+      throw new Error('install_tinytex_runtime requires the Tauri desktop shell');
+    }
+    const raw = await callTauriInvoke<Record<string, unknown>>('install_tinytex_runtime', {
+      mirror: mirror ?? null,
+    });
+    const diag = normalizeSidecarDiagnostics(raw?.diagnostics as Record<string, unknown> | undefined);
+    const sidecar = normalizeSidecarInfo(raw?.sidecar as Record<string, unknown> | undefined);
+    return {
+      texBin:
+        diag?.texBin ??
+        (raw?.texBin ?? raw?.tex_bin ?? raw?.installDir ? String(raw?.texBin ?? raw?.tex_bin ?? raw?.installDir) : null),
+      sidecar,
+    };
+  }
+
+  async onRuntimeInstallProgress(
+    handler: (evt: RuntimeInstallProgressEvent) => void,
+  ): Promise<() => void> {
+    if (!this.isDesktopRuntime()) return () => {};
+    try {
+      const eventApi = await import('@tauri-apps/api/event');
+      const unlisten = await eventApi.listen<Record<string, unknown>>('runtime:install-progress', (evt) => {
+        const p = evt.payload ?? {};
+        const comp = String(p.component ?? 'python') === 'tinytex' ? 'tinytex' : 'python';
+        handler({
+          component: comp,
+          stage: String(p.stage ?? ''),
+          percent: Number(p.percent ?? 0),
+          message: String(p.message ?? ''),
+          done: Boolean(p.done),
+          error: p.error ? String(p.error) : null,
+        });
+      });
+      return unlisten;
+    } catch {
+      return () => {};
+    }
+  }
+
   async onSidecarStatus(
-    handler: (info: SidecarConnectionInfo | null, status: string) => void,
+    handler: (info: SidecarConnectionInfo | null, status: string, lastError?: string | null) => void,
   ): Promise<() => void> {
     if (!this.isDesktopRuntime()) {
       return () => {};
@@ -142,7 +246,8 @@ export class TauriBridge {
       const unlisten = await eventApi.listen<Record<string, unknown>>('sidecar:status', (evt) => {
         const payload = evt.payload ?? {};
         const status = String(payload.status ?? 'unknown');
-        handler(normalizeSidecarInfo(payload), status);
+        const lastError = payload.lastError ? String(payload.lastError) : payload.last_error ? String(payload.last_error) : null;
+        handler(normalizeSidecarInfo(payload), status, lastError);
       });
       return unlisten;
     } catch {

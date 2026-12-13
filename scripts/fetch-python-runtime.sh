@@ -70,9 +70,22 @@ import os
 import sys
 
 
+def _strip_unc(path):
+    if not path:
+        return path
+    if path.startswith("\\\\?\\UNC\\") or path.startswith("\\\\?\\unc\\"):
+        return "\\\\" + path[8:]
+    if path.startswith("\\\\?\\"):
+        return path[4:]
+    if path.startswith("//?/"):
+        return path[4:]
+    return path
+
+
 def _add_path(path, front=True):
-    if path and os.path.isdir(path):
-        norm = os.path.abspath(path)
+    clean = _strip_unc(path)
+    if clean and os.path.isdir(clean):
+        norm = os.path.abspath(clean)
         if norm not in sys.path:
             if front:
                 sys.path.insert(0, norm)
@@ -84,7 +97,12 @@ def _bootstrap():
     for var in ("HOLOGRAPH_VENDOR_DIR", "HOLOGRAPH_APP_DIR", "HOLOGRAPH_BACKEND_DIR"):
         _add_path(os.environ.get(var), front=True)
 
-    py_root = os.path.abspath(sys.prefix)
+    res_dir = _strip_unc(os.environ.get("HOLOGRAPH_RESOURCE_DIR", ""))
+    if res_dir:
+        _add_path(os.path.join(res_dir, "app", "holograph"), front=True)
+        _add_path(os.path.join(res_dir, "app", "backend"), front=True)
+
+    py_root = os.path.abspath(_strip_unc(sys.prefix))
     base = os.path.dirname(os.path.dirname(py_root))
     for rel in (
         os.path.join("app", "holograph"),
@@ -94,9 +112,9 @@ def _bootstrap():
     ):
         _add_path(os.path.join(base, rel), front=True)
 
-    ml_ext = os.environ.get("HOLOGRAPH_ML_EXT_DIR")
+    ml_ext = _strip_unc(os.environ.get("HOLOGRAPH_ML_EXT_DIR", ""))
     if not ml_ext and os.environ.get("HOLOGRAPH_DATA_ROOT"):
-        ml_ext = os.path.join(os.environ["HOLOGRAPH_DATA_ROOT"], "ml-ext")
+        ml_ext = os.path.join(_strip_unc(os.environ["HOLOGRAPH_DATA_ROOT"]), "ml-ext")
     if ml_ext:
         ml_site = os.path.join(ml_ext, "site-packages")
         _add_path(ml_site, front=False)

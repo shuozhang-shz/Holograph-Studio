@@ -26,11 +26,14 @@ export const TopToolbar: React.FC = () => {
     resolvedTheme,
     t,
     health,
+    sidecarState,
     isRendering,
     triggerRender,
   } = useStudio();
 
   const isLive = health?.connection === 'live';
+  const isStarting = !isLive && (sidecarState === 'starting' || health?.connection === 'starting');
+  const isError = !isLive && sidecarState === 'error';
 
   const toggleTheme = () => {
     updateSettings({ theme: resolvedTheme === 'dark' ? 'light' : 'dark' });
@@ -95,10 +98,22 @@ export const TopToolbar: React.FC = () => {
           type="button"
           className="status-pill"
           onClick={() => setView('settings')}
-          title={health?.endpoint}
+          title={health?.endpoint || undefined}
         >
-          <span className={`status-dot ${isLive ? 'live' : 'offline'}`} />
-          <span>{isLive ? t.app.statusLive : t.app.statusOffline}</span>
+          {isStarting ? (
+            <Loader2 size={12} className="spin-icon" style={{ color: 'var(--accent)' }} />
+          ) : (
+            <span className={`status-dot ${isLive ? 'live' : isError ? 'error' : 'offline'}`} />
+          )}
+          <span>
+            {isLive
+              ? t.app.statusLive
+              : isStarting
+                ? t.app.statusStarting
+                : isError
+                  ? t.app.statusError
+                  : t.app.statusOffline}
+          </span>
         </button>
 
         {view === 'studio' && (
